@@ -1,0 +1,259 @@
+"use client";
+
+import React, { useState } from "react";
+import { DetectionResult } from "@/lib/detector";
+import { MarkerCategory, SanitizeResult } from "@/lib/sanitizer";
+
+interface DiagnosticPanelProps {
+  analysis: DetectionResult;
+  sanitize: SanitizeResult;
+}
+
+const CATEGORY_LABELS: Record<MarkerCategory, string> = {
+  "zero-width": "Caractere invisível",
+  "bidi-control": "Controle de direção",
+  "variation-tag": "Tag oculta",
+  "special-whitespace": "Espaço especial",
+  "typographic-ai": "Pontuação de IA",
+  homoglyph: "Letra disfarçada",
+};
+
+const RISK_LABELS: Record<SanitizeResult["riskLevel"], string> = {
+  clean: "Limpo",
+  low: "Baixo",
+  medium: "Médio",
+  high: "Alto",
+};
+
+const SEVERITY_LABELS: Record<"low" | "medium" | "high", string> = {
+  low: "Leve",
+  medium: "Moderado",
+  high: "Forte",
+};
+
+function getScoreBarColor(aiProbability: number): string {
+  if (aiProbability >= 62) return "bg-red-600 dark:bg-red-500";
+  if (aiProbability >= 36) return "bg-amber-600 dark:bg-amber-500";
+  return "bg-emerald-600 dark:bg-emerald-500";
+}
+
+function getVerdictLabel(verdict: DetectionResult["verdict"]): string {
+  if (verdict === "ai") return "Provável IA";
+  if (verdict === "mixed") return "Sinais mistos";
+  return "Aspecto humano";
+}
+
+export function DiagnosticPanel({ analysis, sanitize }: DiagnosticPanelProps) {
+  const [showTechnical, setShowTechnical] = useState(false);
+
+  return (
+    <section className="bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-2xl p-5 space-y-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-none">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-xs font-semibold text-[var(--text-secondary)]">
+          O que encontramos no seu texto
+        </h2>
+        <button
+          type="button"
+          onClick={() => setShowTechnical((v) => !v)}
+          className="inline-flex items-center gap-1.5 text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
+        >
+          <span>
+            {showTechnical ? "Ocultar detalhes técnicos" : "Ver detalhes técnicos"}
+          </span>
+          <svg
+            className={`w-3.5 h-3.5 transition-transform duration-150 ${
+              showTechnical ? "rotate-180" : ""
+            }`}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </button>
+      </div>
+
+      {/* Resumo amigável */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {/* Card 1: Marcas invisíveis e formatação */}
+        <div className="bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-xl p-4 space-y-2">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="text-[var(--text-secondary)] font-medium">
+              Marcas ocultas e pontuação
+            </span>
+            <span className="text-[var(--text-muted)]">
+              Risco:{" "}
+              <strong className="font-medium text-[var(--text-primary)]">
+                {RISK_LABELS[sanitize.riskLevel]}
+              </strong>
+            </span>
+          </div>
+
+          {sanitize.totalMarkersFound === 0 ? (
+            <p className="text-xs text-emerald-600 dark:text-emerald-400">
+              Nenhuma marca invisível ou pontuação típica de IA detectada.
+            </p>
+          ) : (
+            <p className="text-xs text-[var(--text-primary)] leading-relaxed">
+              Encontramos{" "}
+              <strong className="font-semibold text-[var(--accent)] tabular-nums">
+                {sanitize.totalMarkersFound}
+              </strong>{" "}
+              {sanitize.totalMarkersFound === 1 ? "marca" : "marcas"} (
+              <span className="tabular-nums">{sanitize.hiddenMarkersFound}</span>{" "}
+              {sanitize.hiddenMarkersFound === 1
+                ? "código invisível"
+                : "códigos invisíveis"}{" "}
+              e{" "}
+              <span className="tabular-nums">
+                {sanitize.typographicMarkersFound}
+              </span>{" "}
+              {sanitize.typographicMarkersFound === 1
+                ? "sinal de pontuação"
+                : "sinais de pontuação"}
+              ). Clique em <strong>Limpar marcas</strong> para remover tudo sem
+              mudar suas palavras.
+            </p>
+          )}
+        </div>
+
+        {/* Card 2: Aparência de IA */}
+        <div className="bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-xl p-4 space-y-2">
+          <div className="flex items-center justify-between text-xs tabular-nums">
+            <span className="text-[var(--text-secondary)] font-medium">
+              Aparência de texto de IA
+            </span>
+            <span className="font-medium text-[var(--text-primary)]">
+              {analysis.aiProbability}% · {getVerdictLabel(analysis.verdict)}
+            </span>
+          </div>
+          <div className="h-2 bg-[var(--bg-raised)] rounded-full overflow-hidden">
+            <div
+              className={`h-full transition-[width] duration-300 ${getScoreBarColor(
+                analysis.aiProbability
+              )}`}
+              style={{ width: `${analysis.aiProbability}%` }}
+            />
+          </div>
+          <p className="text-xs text-[var(--text-muted)]">{analysis.summary}</p>
+        </div>
+      </div>
+
+      {/* Expressões que lembram IA (resumo direto) */}
+      {analysis.flaggedPatterns.length > 0 && (
+        <div className="space-y-2">
+          <div className="text-xs font-medium text-[var(--text-secondary)]">
+            Expressões que costumam denunciar texto de IA (
+            {analysis.flaggedPatterns.length})
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {analysis.flaggedPatterns.map((p, idx) => (
+              <div
+                key={`${p.phrase}-${idx}`}
+                title={p.reason}
+                className="inline-flex items-center gap-2 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 py-1.5 text-xs"
+              >
+                <span className="font-medium text-[var(--text-primary)]">
+                  {p.phrase}
+                </span>
+                <span className="text-[var(--text-muted)] tabular-nums">
+                  {p.count}x
+                </span>
+                <span className="text-[11px] px-1.5 py-0.5 rounded bg-[var(--bg-raised)] text-[var(--text-secondary)]">
+                  {SEVERITY_LABELS[p.severity]}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Detalhes técnicos (recolhidos por padrão) */}
+      {showTechnical && (
+        <div className="pt-4 border-t border-[var(--border-hairline)] space-y-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center tabular-nums">
+            <div className="bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-xl p-3">
+              <div className="text-[11px] text-[var(--text-muted)]">
+                Variação nas frases
+              </div>
+              <div className="text-base font-medium mt-1">
+                {analysis.metrics.burstinessScore}%
+              </div>
+            </div>
+            <div className="bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-xl p-3">
+              <div className="text-[11px] text-[var(--text-muted)]">
+                Variedade de palavras
+              </div>
+              <div className="text-base font-medium mt-1">
+                {analysis.metrics.lexicalDiversityScore}%
+              </div>
+            </div>
+            <div className="bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-xl p-3">
+              <div className="text-[11px] text-[var(--text-muted)]">
+                Expressões de IA
+              </div>
+              <div className="text-base font-medium mt-1 text-[var(--accent)]">
+                {analysis.metrics.clicheScore}%
+              </div>
+            </div>
+            <div className="bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-xl p-3">
+              <div className="text-[11px] text-[var(--text-muted)]">
+                Média por frase
+              </div>
+              <div className="text-base font-medium mt-1">
+                {analysis.metrics.avgSentenceLength} palavras
+              </div>
+            </div>
+          </div>
+
+          {sanitize.findings.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[var(--border-hairline)] text-[var(--text-muted)]">
+                    <th className="py-2 pr-4 font-medium">Código</th>
+                    <th className="py-2 pr-4 font-medium">Caractere</th>
+                    <th className="py-2 pr-4 font-medium">Tipo</th>
+                    <th className="py-2 pr-4 font-medium text-right">Qtd</th>
+                    <th className="py-2 pl-4 font-medium">Ação</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-hairline)]">
+                  {sanitize.findings.map((f) => (
+                    <tr
+                      key={f.id}
+                      className="hover:bg-[var(--bg-page)] transition-colors duration-150"
+                    >
+                      <td className="py-2.5 pr-4">
+                        <span className="font-mono px-1.5 py-0.5 rounded bg-[var(--bg-raised)] text-[var(--accent)]">
+                          {f.codePoint}
+                        </span>
+                      </td>
+                      <td className="py-2.5 pr-4 font-medium text-[var(--text-primary)]">
+                        {f.name}
+                      </td>
+                      <td className="py-2.5 pr-4 text-[var(--text-secondary)]">
+                        {CATEGORY_LABELS[f.category]}
+                      </td>
+                      <td className="py-2.5 pr-4 text-right tabular-nums">
+                        {f.count}x
+                      </td>
+                      <td className="py-2.5 pl-4 text-[var(--text-secondary)]">
+                        {f.action === "removed"
+                          ? "Removido"
+                          : `Substituído (${f.replacement || "espaço"})`}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

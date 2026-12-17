@@ -1,0 +1,740 @@
+"use client";
+
+import React, {
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import {
+  analyzeText,
+  DetectionResult,
+  SupportedLanguage,
+} from "@/lib/detector";
+import {
+  HumanizeIntensity,
+  HumanizeTone,
+  LLMProvider,
+} from "@/lib/humanizer";
+import { runHumanize, runTranslate } from "@/lib/clientEngine";
+import { isTauriRuntime } from "@/lib/runtime";
+import {
+  SanitizeOptions,
+  SanitizeResult,
+  sanitizeText,
+} from "@/lib/sanitizer";
+import {
+  TargetTranslationLanguage,
+  TRANSLATION_LANGUAGES,
+} from "@/lib/translator";
+import { BrandLogo } from "@/components/BrandLogo";
+import { DiagnosticPanel } from "@/components/DiagnosticPanel";
+import { PwaInstallButton } from "@/components/PwaSupport";
+import {
+  getProviderLabel,
+  SettingsDrawer,
+} from "@/components/SettingsDrawer";
+
+const SAMPLE_PT =
+  "No cenário atual\u200B, a inteligência artificial\u202Fdesempenha um papel crucial na transformação digital\u2014especialmente na produção de conteúdo.\u200C Vale ressaltar que\u202Fferramentas modernas permitem otimizar fluxos de trabalho; além disso, oferecem uma ampla gama de possibilidades. Em suma, não apenas aceleram a entrega, mas também elevam o padrão de qualidade\u2014tornando-se indispensáveis.";
+
+const SAMPLE_EN =
+  "In today's ever-evolving landscape\u200B, artificial intelligence\u202Fplays a pivotal role in modern workflows\u2014especially when teams delve into content creation.\u200D It is worth noting that\u202Fthese tools foster productivity; moreover, they offer a seamless experience. In conclusion, AI is not only a catalyst for speed, but also a testament to innovation.";
+
+const STORAGE_KEY = "humantxt_llm_settings_v1";
+const SESSION_API_KEY = "humantxt_session_api_key_v1";
+const THEME_KEY = "humantxt_theme_v1";
+
+type ThemeMode = "light" | "dark";
+
+function loadSavedSettings(): {
+  provider: LLMProvider;
+  apiKey: string;
+  rememberApiKey: boolean;
+  model: string;
+  ollamaUrl: string;
+} {
+  const defaults = {
+    provider: "local" as LLMProvider,
+    apiKey: "",
+    rememberApiKey: false,
+    model: "",
+    ollamaUrl: "http://localhost:11434",
+  };
+  if (typeof window === "undefined") return defaults;
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    const sessionKey = sessionStorage.getItem(SESSION_API_KEY) ?? "";
+    if (!raw) {
+      return { ...defaults, apiKey: sessionKey };
+    }
+    const parsed = JSON.parse(raw);
+    const savedProvider: LLMProvider = parsed.provider ?? defaults.provider;
+    const provider: LLMProvider =
+      savedProvider === "ollama" && !isTauriRuntime()
+        ? "local"
+        : savedProvider;
+    const rememberApiKey = Boolean(parsed.rememberApiKey);
+    const apiKey = rememberApiKey
+      ? parsed.apiKey ?? ""
+      : sessionKey || parsed.apiKey || "";
+    return {
+      provider,
+      apiKey,
+      rememberApiKey,
+      model: parsed.model ?? defaults.model,
+      ollamaUrl: parsed.ollamaUrl ?? defaults.ollamaUrl,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function loadInitialTheme(): ThemeMode {
+  if (typeof window === "undefined") return "light";
+  try {
+    const saved = localStorage.getItem(THEME_KEY);
+    if (saved === "dark" || saved === "light") return saved;
+    return window.matchMedia("(prefers-color-scheme: dark)").matches
+      ? "dark"
+      : "light";
+  } catch {
+    return "light";
+  }
+}
+
+function getScoreTagClasses(aiProbability: number): string {
+  if (aiProbability >= 62) {
+    return "bg-red-600/10 text-red-700 border-red-600/20 dark:bg-red-500/15 dark:text-red-300 dark:border-red-500/25";
+  }
+  if (aiProbability >= 36) {
+    return "bg-amber-600/10 text-amber-800 border-amber-600/20 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/25";
+  }
+  return "bg-emerald-600/10 text-emerald-700 border-emerald-600/20 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/25";
+}
+
+function getVerdictLabel(verdict: DetectionResult["verdict"]): string {
+  if (verdict === "ai") return "Provável IA";
+  if (verdict === "mixed") return "Sinais mistos";
+  return "Aspecto humano";
+}
+
+export default function HumanTxtApp() {
+  const isClient = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false
+  );
+
+  const [theme, setTheme] = useState<ThemeMode>(() => loadInitialTheme());
+  const [inputText, setInputText] = useState<string>(SAMPLE_PT);
+  const [outputText, setOutputText] = useState<string>("");
+  const [language, setLanguage] = useState<SupportedLanguage | "auto">("auto");
+  const [tone, setTone] = useState<HumanizeTone>("natural");
+  const [intensity, setIntensity] = useState<HumanizeIntensity>("balanced");
+
+  const [provider, setProvider] = useState<LLMProvider>(
+    () => loadSavedSettings().provider
+  );
+  const [apiKey, setApiKey] = useState<string>(
+    () => loadSavedSettings().apiKey
+  );
+  const [rememberApiKey, setRememberApiKey] = useState<boolean>(
+    () => loadSavedSettings().rememberApiKey
+  );
+  const [model, setModel] = useState<string>(() => loadSavedSettings().model);
+  const [ollamaUrl, setOllamaUrl] = useState<string>(
+    () => loadSavedSettings().ollamaUrl
+  );
+  const [showSettings, setShowSettings] = useState<boolean>(false);
+
+  const [sanitizeOptions, setSanitizeOptions] = useState<SanitizeOptions>({
+    removeZeroWidth: true,
+    removeBidiControls: true,
+    removeVariationAndTags: true,
+    normalizeWhitespace: true,
+    normalizeTypography: true,
+    fixHomoglyphs: true,
+  });
+
+  const [isProcessing, setIsProcessing] = useState<boolean>(false);
+  const [isTranslating, setIsTranslating] = useState<boolean>(false);
+  const [targetLang, setTargetLang] = useState<TargetTranslationLanguage>("en");
+  const [copied, setCopied] = useState<boolean>(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
+  const [afterAnalysis, setAfterAnalysis] = useState<DetectionResult | null>(
+    null
+  );
+  const [afterSanitize, setAfterSanitize] = useState<SanitizeResult | null>(
+    null
+  );
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", theme === "dark");
+    try {
+      localStorage.setItem(THEME_KEY, theme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          provider,
+          rememberApiKey,
+          ...(rememberApiKey ? { apiKey } : {}),
+          model,
+          ollamaUrl,
+        })
+      );
+      if (rememberApiKey) {
+        sessionStorage.removeItem(SESSION_API_KEY);
+      } else if (apiKey) {
+        sessionStorage.setItem(SESSION_API_KEY, apiKey);
+      } else {
+        sessionStorage.removeItem(SESSION_API_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [provider, apiKey, rememberApiKey, model, ollamaUrl]);
+
+  const liveSanitize = useMemo(
+    () => sanitizeText(inputText, sanitizeOptions),
+    [inputText, sanitizeOptions]
+  );
+
+  const liveAnalysis = useMemo(
+    () => analyzeText(inputText, language === "auto" ? undefined : language),
+    [inputText, language]
+  );
+
+  async function handleHumanize() {
+    if (!inputText.trim()) return;
+    setIsProcessing(true);
+    setErrorMsg(null);
+    setFallbackNotice(null);
+
+    try {
+      const data = await runHumanize({
+        text: inputText,
+        language,
+        tone,
+        intensity,
+        provider,
+        apiKey: apiKey.trim() || undefined,
+        model: model.trim() || undefined,
+        ollamaUrl: ollamaUrl.trim() || undefined,
+        sanitizeOptions,
+      });
+
+      setOutputText(data.humanizedText);
+      setAfterAnalysis(data.afterAnalysis);
+      setAfterSanitize(data.afterSanitize);
+      if (data.fallbackReason) {
+        setFallbackNotice(data.fallbackReason);
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Erro inesperado ao humanizar"
+      );
+    } finally {
+      setIsProcessing(false);
+    }
+  }
+
+  function handleCleanOnly() {
+    setErrorMsg(null);
+    setFallbackNotice(null);
+    const cleaned = liveSanitize.cleanedText;
+    setOutputText(cleaned);
+    setAfterSanitize(sanitizeText(cleaned, sanitizeOptions));
+    setAfterAnalysis(
+      analyzeText(cleaned, language === "auto" ? undefined : language)
+    );
+  }
+
+  async function handleCopy() {
+    if (!outputText) return;
+    await navigator.clipboard.writeText(outputText);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
+  }
+
+  async function handleTranslate() {
+    if (!outputText.trim() || provider === "local") return;
+    setIsTranslating(true);
+    setErrorMsg(null);
+    setFallbackNotice(null);
+
+    try {
+      const data = await runTranslate({
+        text: outputText,
+        targetLanguage: targetLang,
+        tone,
+        provider,
+        apiKey: apiKey.trim() || undefined,
+        model: model.trim() || undefined,
+        ollamaUrl: ollamaUrl.trim() || undefined,
+        sanitizeOptions,
+      });
+
+      setOutputText(data.translatedText);
+      setAfterSanitize(data.afterSanitize);
+      setAfterAnalysis(data.afterAnalysis);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Erro inesperado ao traduzir"
+      );
+    } finally {
+      setIsTranslating(false);
+    }
+  }
+
+  const isDesktop = isClient && isTauriRuntime();
+  const activeProviderLabel = !isClient
+    ? "Modo offline"
+    : getProviderLabel(provider);
+
+  return (
+    <div className="min-h-screen flex flex-col">
+      {/* Header */}
+      <header className="sticky top-0 z-20 border-b border-[var(--border-hairline)] bg-[var(--bg-page)]/90 backdrop-blur-md">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+          <BrandLogo />
+
+          <div className="flex items-center gap-2">
+            <PwaInstallButton />
+            <button
+              type="button"
+              onClick={() => setShowSettings((v) => !v)}
+              aria-expanded={showSettings}
+              className={`h-9 inline-flex items-center gap-2 px-3 rounded-lg text-xs font-medium border transition-[colors,transform] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                showSettings
+                  ? "bg-[var(--text-primary)] text-[var(--bg-page)] border-transparent"
+                  : "bg-[var(--bg-card)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)]"
+              }`}
+            >
+              <svg
+                className="w-4 h-4 shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+              </svg>
+              <span>Configurações</span>
+              <span className="hidden sm:inline opacity-70 font-normal">
+                · {activeProviderLabel}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setTheme((t) => (t === "dark" ? "light" : "dark"))
+              }
+              aria-label="Alternar tema claro e escuro"
+              className="h-9 w-9 inline-flex items-center justify-center rounded-lg bg-[var(--bg-card)] border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-[colors,transform] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            >
+              {isClient && theme === "dark" ? (
+                <svg
+                  className="w-4 h-4"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <circle cx="12" cy="12" r="4" />
+                  <path d="M12 2v2" />
+                  <path d="M12 20v2" />
+                  <path d="m4.93 4.93 1.41 1.41" />
+                  <path d="m17.66 17.66 1.41 1.41" />
+                  <path d="M2 12h2" />
+                  <path d="M20 12h2" />
+                  <path d="m6.34 17.66-1.41 1.41" />
+                  <path d="m19.07 4.93-1.41 1.41" />
+                </svg>
+              ) : (
+                <svg
+                  className="w-4 h-4"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+                </svg>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {showSettings && (
+          <SettingsDrawer
+            isDesktop={isDesktop}
+            provider={provider}
+            onProviderChange={setProvider}
+            model={model}
+            onModelChange={setModel}
+            apiKey={apiKey}
+            onApiKeyChange={setApiKey}
+            rememberApiKey={rememberApiKey}
+            onRememberApiKeyChange={setRememberApiKey}
+            ollamaUrl={ollamaUrl}
+            onOllamaUrlChange={setOllamaUrl}
+            sanitizeOptions={sanitizeOptions}
+            onSanitizeOptionsChange={setSanitizeOptions}
+          />
+        )}
+      </header>
+
+      {/* Main Workspace */}
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5">
+        {/* Intro + Controls Strip */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <p className="text-xs text-[var(--text-secondary)]">
+            Cole seu texto para remover marcas invisíveis de IA ou reescrever
+            com mais naturalidade.
+          </p>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Tom do texto"
+              value={tone}
+              onChange={(e) => setTone(e.target.value as HumanizeTone)}
+              className="h-8 bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-xs text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            >
+              <option value="natural">Tom: Natural</option>
+              <option value="casual">Tom: Casual</option>
+              <option value="professional">Tom: Profissional</option>
+              <option value="academic">Tom: Acadêmico</option>
+            </select>
+
+            <select
+              aria-label="Nível de reescrita"
+              value={intensity}
+              onChange={(e) =>
+                setIntensity(e.target.value as HumanizeIntensity)
+              }
+              className="h-8 bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-xs text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            >
+              <option value="light">Reescrita: Leve</option>
+              <option value="balanced">Reescrita: Equilibrada</option>
+              <option value="deep">Reescrita: Profunda</option>
+            </select>
+
+            <select
+              aria-label="Idioma do texto"
+              value={language}
+              onChange={(e) =>
+                setLanguage(e.target.value as SupportedLanguage | "auto")
+              }
+              className="h-8 bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-xs text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            >
+              <option value="auto">
+                Idioma: Auto ({liveAnalysis.language.toUpperCase()})
+              </option>
+              <option value="pt">Português</option>
+              <option value="en">Inglês</option>
+            </select>
+          </div>
+        </div>
+
+        {errorMsg && (
+          <div className="bg-red-600/10 border border-red-600/20 text-red-700 dark:text-red-300 px-4 py-3 rounded-xl text-xs">
+            {errorMsg}
+          </div>
+        )}
+        {fallbackNotice && (
+          <div className="bg-amber-600/10 border border-amber-600/20 text-amber-800 dark:text-amber-300 px-4 py-3 rounded-xl text-xs">
+            Aviso: {fallbackNotice}
+          </div>
+        )}
+
+        {/* Dual Editorial Panes */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* Input Pane */}
+          <section className="bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-2xl p-5 flex flex-col gap-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-none">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold text-[var(--text-primary)]">
+                  1. Seu texto
+                </span>
+                <div className="flex items-center gap-1 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setInputText(SAMPLE_PT)}
+                    className="px-1.5 py-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-colors"
+                  >
+                    Exemplo PT
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setInputText(SAMPLE_EN)}
+                    className="px-1.5 py-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-colors"
+                  >
+                    Exemplo EN
+                  </button>
+                  {inputText && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInputText("");
+                        setOutputText("");
+                        setAfterAnalysis(null);
+                        setAfterSanitize(null);
+                        setErrorMsg(null);
+                        setFallbackNotice(null);
+                      }}
+                      className="px-1.5 py-0.5 rounded text-[var(--text-muted)] hover:text-red-600 dark:hover:text-red-400 transition-colors"
+                    >
+                      Limpar
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {inputText.trim() && (
+                <span
+                  className={`text-xs font-medium px-2 py-0.5 rounded-md border tabular-nums ${getScoreTagClasses(
+                    liveAnalysis.aiProbability
+                  )}`}
+                >
+                  {liveAnalysis.aiProbability}% IA ·{" "}
+                  {getVerdictLabel(liveAnalysis.verdict)}
+                </span>
+              )}
+            </div>
+
+            <textarea
+              value={inputText}
+              onChange={(e) => setInputText(e.target.value)}
+              placeholder="Cole aqui o texto que você quer verificar, limpar ou humanizar..."
+              rows={11}
+              className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-y leading-relaxed"
+            />
+
+            <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs text-[var(--text-muted)] tabular-nums">
+                <span>{liveAnalysis.metrics.wordCount} palavras</span>
+                <span>·</span>
+                <span
+                  className={
+                    liveSanitize.totalMarkersFound > 0
+                      ? "text-[var(--accent)] font-medium"
+                      : "text-emerald-600 dark:text-emerald-400"
+                  }
+                >
+                  {liveSanitize.totalMarkersFound}{" "}
+                  {liveSanitize.totalMarkersFound === 1 ? "marca" : "marcas"}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2 w-full sm:w-auto">
+                <button
+                  type="button"
+                  onClick={handleCleanOnly}
+                  disabled={!inputText.trim() || isProcessing}
+                  title="Remove apenas códigos invisíveis e pontuação típica de IA, mantendo suas palavras intactas"
+                  className="flex-1 sm:flex-none h-9 px-3.5 rounded-lg text-xs font-medium bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:opacity-90 disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98]"
+                >
+                  Limpar marcas
+                </button>
+                <button
+                  type="button"
+                  onClick={handleHumanize}
+                  disabled={!inputText.trim() || isProcessing}
+                  title={
+                    provider === "local"
+                      ? "Limpa marcas e aplica ajustes locais para deixar o texto mais natural"
+                      : `Limpa marcas e reescreve usando ${activeProviderLabel}`
+                  }
+                  className="flex-1 sm:flex-none h-9 px-4 rounded-lg text-xs font-medium bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98]"
+                >
+                  {isProcessing ? "Processando..." : "Humanizar texto"}
+                </button>
+              </div>
+            </div>
+          </section>
+
+          {/* Output Pane */}
+          <section className="bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-2xl p-5 flex flex-col gap-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-none">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[var(--text-primary)]">
+                2. Resultado pronto
+              </span>
+              {afterAnalysis ? (
+                <span
+                  className={`text-xs font-medium px-2 py-0.5 rounded-md border tabular-nums ${getScoreTagClasses(
+                    afterAnalysis.aiProbability
+                  )}`}
+                >
+                  {afterAnalysis.aiProbability}% IA ·{" "}
+                  {getVerdictLabel(afterAnalysis.verdict)}
+                </span>
+              ) : (
+                <span className="text-xs text-[var(--text-muted)]">
+                  Escolha uma ação ao lado
+                </span>
+              )}
+            </div>
+
+            <textarea
+              value={outputText}
+              onChange={(e) => setOutputText(e.target.value)}
+              placeholder="Seu texto limpo ou reescrito vai aparecer aqui, pronto para copiar."
+              rows={11}
+              className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-y leading-relaxed"
+            />
+
+            <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
+              {afterAnalysis ? (
+                <div className="flex items-center gap-2 text-xs text-[var(--text-muted)] tabular-nums">
+                  <span>
+                    IA:{" "}
+                    <strong className="font-medium text-emerald-600 dark:text-emerald-400">
+                      {liveAnalysis.aiProbability}% →{" "}
+                      {afterAnalysis.aiProbability}%
+                    </strong>
+                  </span>
+                  <span>·</span>
+                  <span className="text-emerald-600 dark:text-emerald-400 font-medium">
+                    {afterSanitize?.totalMarkersFound === 0
+                      ? "0 marcas"
+                      : `${afterSanitize?.totalMarkersFound ?? 0} restantes`}
+                  </span>
+                </div>
+              ) : (
+                <span className="text-xs text-[var(--text-muted)]">
+                  Livre de marcas ocultas
+                </span>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                {provider !== "local" ? (
+                  <div className="flex items-center gap-1.5 flex-1 sm:flex-none">
+                    <select
+                      aria-label="Idioma de tradução"
+                      value={targetLang}
+                      onChange={(e) =>
+                        setTargetLang(
+                          e.target.value as TargetTranslationLanguage
+                        )
+                      }
+                      disabled={!outputText.trim() || isTranslating}
+                      className="h-9 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-xs text-[var(--text-primary)] disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                    >
+                      {TRANSLATION_LANGUAGES.map((lang) => (
+                        <option key={lang.code} value={lang.code}>
+                          {lang.label}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={handleTranslate}
+                      disabled={
+                        !outputText.trim() || isTranslating || isProcessing
+                      }
+                      className="h-9 px-3.5 rounded-lg text-xs font-medium bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:opacity-90 disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98]"
+                    >
+                      {isTranslating ? "Traduzindo..." : "Traduzir"}
+                    </button>
+                  </div>
+                ) : (
+                  outputText.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => setShowSettings(true)}
+                      className="h-9 px-3 rounded-lg text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] border border-dashed border-[var(--border-hairline)] transition-colors"
+                    >
+                      Conectar IA para traduzir
+                    </button>
+                  )
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleCopy}
+                  disabled={!outputText}
+                  className="h-9 inline-flex items-center gap-2 px-3.5 rounded-lg text-xs font-medium bg-[var(--text-primary)] text-[var(--bg-page)] hover:opacity-90 disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98]"
+                >
+                  {copied ? (
+                    <>
+                      <svg
+                        className="w-4 h-4 shrink-0"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <path d="M20 6 9 17l-5-5" />
+                      </svg>
+                      <span>Copiado</span>
+                    </>
+                  ) : (
+                    <>
+                      <svg
+                        className="w-4 h-4 shrink-0"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <rect
+                          width="14"
+                          height="14"
+                          x="8"
+                          y="8"
+                          rx="2"
+                          ry="2"
+                        />
+                        <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+                      </svg>
+                      <span>Copiar</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        {/* Friendly Diagnostic & Collapsible Technical Details */}
+        {inputText.trim() && (
+          <DiagnosticPanel analysis={liveAnalysis} sanitize={liveSanitize} />
+        )}
+      </main>
+
+      <footer className="border-t border-[var(--border-hairline)] bg-[var(--bg-card)]/60 mt-auto">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
+          <div className="flex items-center gap-2">
+            <span className="font-medium text-[var(--text-secondary)]">
+              Pluma
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>Detector, limpador de marcas invisíveis e humanizador</span>
+          </div>
+          <span>Análise e limpeza executadas localmente no navegador</span>
+        </div>
+      </footer>
+    </div>
+  );
+}
