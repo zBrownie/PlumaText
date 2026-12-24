@@ -55,4 +55,4 @@ npm run tauri:build
 ## Privacidade e Chaves de API
 
 - No modo offline, nenhuma informação sai do dispositivo.
-- Ao usar provedores externos (OpenAI, Claude, Gemini), a chave informada é mantida apenas na sessão do navegador por padrão (ou salva localmente se o usuário optar por lembrar) e enviada diretamente para a API do provedor escolhido.
+- Ao usar provedores externos (OpenAI, Claude, Gemini), a chave informada é mantida apenas na sessão do navegador por padrão (ou salva localmente se o usuário optar por lembrar). Na versão web, as chamadas passam pelas rotas de API do próprio servidor Next.js até o provedor escolhido; no aplicativo desktop (Tauri), são enviadas diretamente do dispositivo.

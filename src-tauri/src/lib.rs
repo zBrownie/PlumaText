@@ -16,17 +16,61 @@ pub struct LlmRequest {
 
 fn validate_ollama_base_url(raw: Option<&str>) -> Result<String, String> {
   let candidate = raw.unwrap_or("http://localhost:11434").trim();
-  let url = if candidate.is_empty() {
+  let url_str = if candidate.is_empty() {
     "http://localhost:11434"
   } else {
     candidate
   };
 
-  if !url.starts_with("http://") && !url.starts_with("https://") {
-    return Err("A URL do Ollama deve começar com http:// ou https://.".into());
+  let parsed = reqwest::Url::parse(url_str)
+    .map_err(|_| "URL do Ollama inválida.".to_string())?;
+
+  if parsed.scheme() != "http" && parsed.scheme() != "https" {
+    return Err("A URL do Ollama deve usar http:// ou https://.".into());
   }
 
-  Ok(url.trim_end_matches('/').to_string())
+  if !parsed.username().is_empty() || parsed.password().is_some() {
+    return Err("A URL do Ollama não pode conter credenciais.".into());
+  }
+
+  let host = parsed
+    .host_str()
+    .map(|h| h.to_ascii_lowercase())
+    .ok_or_else(|| "URL do Ollama sem host válido.".to_string())?;
+
+  let extra_hosts = std::env::var("ALLOWED_OLLAMA_HOSTS").unwrap_or_default();
+  let is_allowed = matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1" | "[::1]")
+    || extra_hosts
+      .split(',')
+      .map(|h| h.trim().to_ascii_lowercase())
+      .any(|h| !h.is_empty() && h == host);
+
+  if !is_allowed {
+    return Err(
+      "Host do Ollama não permitido. Apenas localhost/127.0.0.1 são aceitos por padrão."
+        .into(),
+    );
+  }
+
+  let port_part = parsed.port().map(|p| format!(":{p}")).unwrap_or_default();
+  let clean_path = parsed.path().trim_end_matches('/');
+  Ok(format!("{}://{}{}{}", parsed.scheme(), host, port_part, clean_path))
+}
+
+fn validate_gemini_model(raw: Option<&str>) -> Result<&str, String> {
+  let model = raw
+    .map(str::trim)
+    .filter(|m| !m.is_empty())
+    .unwrap_or("gemini-2.5-flash");
+
+  if !model
+    .chars()
+    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+  {
+    return Err("Nome de modelo Gemini inválido.".into());
+  }
+
+  Ok(model)
 }
 
 async fn send_and_read_json(
@@ -156,12 +200,7 @@ async fn call_llm(request: LlmRequest) -> Result<String, String> {
         .map(str::trim)
         .filter(|k| !k.is_empty())
         .ok_or_else(|| "Chave da API Gemini não informada.".to_string())?;
-      let model = request
-        .model
-        .as_deref()
-        .map(str::trim)
-        .filter(|m| !m.is_empty())
-        .unwrap_or("gemini-2.5-flash");
+      let model = validate_gemini_model(request.model.as_deref())?;
 
       let url = format!(
         "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent",
@@ -171,7 +210,7 @@ async fn call_llm(request: LlmRequest) -> Result<String, String> {
       let data = send_and_read_json(
         client
           .post(&url)
-          .query(&[("key", api_key)])
+          .header("x-goog-api-key", api_key)
           .json(&json!({
             "systemInstruction": { "parts": [{ "text": request.system_prompt }] },
             "contents": [{ "role": "user", "parts": [{ "text": request.user_prompt }] }],
@@ -242,4 +281,40 @@ pub fn run() {
     .invoke_handler(tauri::generate_handler![call_llm])
     .run(tauri::generate_context!())
     .expect("error while building tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn ollama_url_allows_localhost_and_strips_trailing_slash() {
+    assert_eq!(
+      validate_ollama_base_url(None).unwrap(),
+      "http://localhost:11434"
+    );
+    assert_eq!(
+      validate_ollama_base_url(Some("http://127.0.0.1:11434/")).unwrap(),
+      "http://127.0.0.1:11434"
+    );
+  }
+
+  #[test]
+  fn ollama_url_blocks_remote_hosts_and_credentials() {
+    assert!(validate_ollama_base_url(Some("http://169.254.169.254/latest")).is_err());
+    assert!(validate_ollama_base_url(Some("https://evil.example.com")).is_err());
+    assert!(validate_ollama_base_url(Some("http://user:pass@localhost:11434")).is_err());
+    assert!(validate_ollama_base_url(Some("file:///etc/passwd")).is_err());
+  }
+
+  #[test]
+  fn gemini_model_validation_blocks_path_injection() {
+    assert_eq!(validate_gemini_model(None).unwrap(), "gemini-2.5-flash");
+    assert_eq!(
+      validate_gemini_model(Some("gemini-2.5-pro")).unwrap(),
+      "gemini-2.5-pro"
+    );
+    assert!(validate_gemini_model(Some("gemini-2.5-flash?key=leak")).is_err());
+    assert!(validate_gemini_model(Some("../other")).is_err());
+  }
 }

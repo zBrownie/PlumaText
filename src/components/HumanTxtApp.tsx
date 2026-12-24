@@ -9,6 +9,7 @@ import React, {
 import {
   analyzeText,
   DetectionResult,
+  getVerdictLabel,
   SupportedLanguage,
 } from "@/lib/detector";
 import {
@@ -111,12 +112,6 @@ function getScoreTagClasses(aiProbability: number): string {
     return "bg-amber-600/10 text-amber-800 border-amber-600/20 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/25";
   }
   return "bg-emerald-600/10 text-emerald-700 border-emerald-600/20 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/25";
-}
-
-function getVerdictLabel(verdict: DetectionResult["verdict"]): string {
-  if (verdict === "ai") return "Provável IA";
-  if (verdict === "mixed") return "Sinais mistos";
-  return "Aspecto humano";
 }
 
 export default function HumanTxtApp() {
@@ -260,9 +255,15 @@ export default function HumanTxtApp() {
 
   async function handleCopy() {
     if (!outputText) return;
-    await navigator.clipboard.writeText(outputText);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
+    try {
+      await navigator.clipboard.writeText(outputText);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setErrorMsg(
+        "Não foi possível copiar automaticamente. Selecione o texto e copie manualmente."
+      );
+    }
   }
 
   async function handleTranslate() {
@@ -524,6 +525,7 @@ export default function HumanTxtApp() {
               onChange={(e) => setInputText(e.target.value)}
               placeholder="Cole aqui o texto que você quer verificar, limpar ou humanizar..."
               rows={11}
+              maxLength={50000}
               className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-y leading-relaxed"
             />
 
@@ -594,7 +596,11 @@ export default function HumanTxtApp() {
 
             <textarea
               value={outputText}
-              onChange={(e) => setOutputText(e.target.value)}
+              onChange={(e) => {
+                setOutputText(e.target.value);
+                setAfterAnalysis(null);
+                setAfterSanitize(null);
+              }}
               placeholder="Seu texto limpo ou reescrito vai aparecer aqui, pronto para copiar."
               rows={11}
               className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-y leading-relaxed"

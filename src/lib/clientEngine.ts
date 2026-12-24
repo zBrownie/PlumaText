@@ -76,21 +76,48 @@ async function callDesktopLLM(params: {
   });
 }
 
+async function readJsonSafe<T>(res: Response, fallbackError: string): Promise<T> {
+  const raw = await res.text();
+  let data: unknown = null;
+  if (raw) {
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      if (!res.ok) {
+        throw new Error(`${fallbackError} (HTTP ${res.status})`);
+      }
+      throw new Error("Resposta inválida do servidor.");
+    }
+  }
+
+  if (!res.ok) {
+    const errMsg =
+      data &&
+      typeof data === "object" &&
+      "error" in data &&
+      typeof (data as { error?: unknown }).error === "string"
+        ? (data as { error: string }).error
+        : `${fallbackError} (HTTP ${res.status})`;
+    throw new Error(errMsg);
+  }
+
+  return data as T;
+}
+
 export async function runHumanize(
   params: ClientHumanizeParams
 ): Promise<ClientHumanizeResult> {
-  if (!isTauriRuntime()) {
+  if (params.provider !== "local" && !isTauriRuntime()) {
     const res = await fetch("/api/humanize", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(params),
     });
 
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error || "Falha ao processar o texto");
-    }
-    return data as ClientHumanizeResult;
+    return readJsonSafe<ClientHumanizeResult>(
+      res,
+      "Falha ao processar o texto"
+    );
   }
 
   const resolvedLanguage: SupportedLanguage =
@@ -168,11 +195,10 @@ export async function runTranslate(
       body: JSON.stringify(params),
     });
 
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error || "Falha ao traduzir o texto");
-    }
-    return data as ClientTranslateResult;
+    return readJsonSafe<ClientTranslateResult>(
+      res,
+      "Falha ao traduzir o texto"
+    );
   }
 
   if (params.provider === "local") {

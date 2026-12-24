@@ -34,6 +34,12 @@ export interface DetectionResult {
   summary: string;
 }
 
+export function getVerdictLabel(verdict: DetectionResult["verdict"]): string {
+  if (verdict === "ai") return "Provável IA";
+  if (verdict === "mixed") return "Sinais mistos";
+  return "Aspecto humano";
+}
+
 interface ClicheRule {
   pattern: RegExp;
   label: string;

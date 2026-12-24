@@ -111,10 +111,14 @@ export function SettingsDrawer({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs text-[var(--text-secondary)] mb-1">
+              <label
+                htmlFor="pluma-provider"
+                className="block text-xs text-[var(--text-secondary)] mb-1"
+              >
                 Provedor
               </label>
               <select
+                id="pluma-provider"
                 value={provider}
                 onChange={(e) =>
                   onProviderChange(e.target.value as LLMProvider)
@@ -142,10 +146,14 @@ export function SettingsDrawer({
 
             {provider !== "local" && (
               <div>
-                <label className="block text-xs text-[var(--text-secondary)] mb-1">
+                <label
+                  htmlFor="pluma-model"
+                  className="block text-xs text-[var(--text-secondary)] mb-1"
+                >
                   Modelo (opcional)
                 </label>
                 <input
+                  id="pluma-model"
                   type="text"
                   value={model}
                   onChange={(e) => onModelChange(e.target.value)}
@@ -166,7 +174,10 @@ export function SettingsDrawer({
             {provider !== "local" && provider !== "ollama" && (
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs text-[var(--text-secondary)]">
+                  <label
+                    htmlFor="pluma-api-key"
+                    className="block text-xs text-[var(--text-secondary)]"
+                  >
                     Chave de API
                   </label>
                   {apiKey && (
@@ -180,6 +191,7 @@ export function SettingsDrawer({
                   )}
                 </div>
                 <input
+                  id="pluma-api-key"
                   type="password"
                   value={apiKey}
                   onChange={(e) => onApiKeyChange(e.target.value)}
@@ -201,10 +213,14 @@ export function SettingsDrawer({
 
             {isDesktop && provider === "ollama" && (
               <div>
-                <label className="block text-xs text-[var(--text-secondary)] mb-1">
+                <label
+                  htmlFor="pluma-ollama-url"
+                  className="block text-xs text-[var(--text-secondary)] mb-1"
+                >
                   Endereço do Ollama
                 </label>
                 <input
+                  id="pluma-ollama-url"
                   type="text"
                   value={ollamaUrl}
                   onChange={(e) => onOllamaUrlChange(e.target.value)}
@@ -220,6 +236,7 @@ export function SettingsDrawer({
           <button
             type="button"
             onClick={() => setShowAdvancedSanitize((v) => !v)}
+            aria-expanded={showAdvancedSanitize}
             className="flex items-center justify-between w-full text-left text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
           >
             <span>

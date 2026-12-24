@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { DetectionResult } from "@/lib/detector";
+import { DetectionResult, getVerdictLabel } from "@/lib/detector";
 import { MarkerCategory, SanitizeResult } from "@/lib/sanitizer";
 
 interface DiagnosticPanelProps {
@@ -37,12 +37,6 @@ function getScoreBarColor(aiProbability: number): string {
   return "bg-emerald-600 dark:bg-emerald-500";
 }
 
-function getVerdictLabel(verdict: DetectionResult["verdict"]): string {
-  if (verdict === "ai") return "Provável IA";
-  if (verdict === "mixed") return "Sinais mistos";
-  return "Aspecto humano";
-}
-
 export function DiagnosticPanel({ analysis, sanitize }: DiagnosticPanelProps) {
   const [showTechnical, setShowTechnical] = useState(false);
 
@@ -55,6 +49,7 @@ export function DiagnosticPanel({ analysis, sanitize }: DiagnosticPanelProps) {
         <button
           type="button"
           onClick={() => setShowTechnical((v) => !v)}
+          aria-expanded={showTechnical}
           className="inline-flex items-center gap-1.5 text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
         >
           <span>

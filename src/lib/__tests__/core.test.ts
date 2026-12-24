@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { sanitizeText } from "../sanitizer";
-import { analyzeText, detectLanguage } from "../detector";
+import { analyzeText, detectLanguage, getVerdictLabel } from "../detector";
 import { NextRequest } from "next/server";
 import {
   enforceRateLimit,
@@ -9,6 +9,7 @@ import {
   parseJsonBody,
   validateTextInput,
 } from "../apiGuard";
+import { runHumanize } from "../clientEngine";
 import { buildHumanizePrompts, humanizeLocally } from "../humanizer";
 import { validateOllamaUrl } from "../llmClient";
 import { isTauriRuntime } from "../runtime";
@@ -185,5 +186,27 @@ describe("apiGuard", () => {
 describe("runtime detection", () => {
   it("returns false for isTauriRuntime in non-browser Node environment", () => {
     assert.equal(isTauriRuntime(), false);
+  });
+});
+
+describe("getVerdictLabel & offline clientEngine", () => {
+  it("returns Portuguese labels for all verdict values", () => {
+    assert.equal(getVerdictLabel("human"), "Aspecto humano");
+    assert.equal(getVerdictLabel("mixed"), "Sinais mistos");
+    assert.equal(getVerdictLabel("ai"), "Provável IA");
+  });
+
+  it("runs local humanization without network fetch when provider is local", async () => {
+    const result = await runHumanize({
+      text: "Vale ressaltar que\u200B isso funciona\u2014em suma, é ótimo.",
+      language: "pt",
+      tone: "natural",
+      intensity: "balanced",
+      provider: "local",
+      sanitizeOptions: {},
+    });
+    assert.equal(result.providerUsed, "local");
+    assert.ok(!result.humanizedText.includes("\u200B"));
+    assert.ok(!result.humanizedText.includes("\u2014"));
   });
 });
