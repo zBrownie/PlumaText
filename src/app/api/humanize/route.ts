@@ -80,7 +80,13 @@ export async function POST(request: NextRequest) {
     );
 
     if (requestedProvider === "local") {
-      rewritten = humanizeLocally(rawText, resolvedLanguage, sanitizeOptions);
+      rewritten = humanizeLocally(
+        rawText,
+        resolvedLanguage,
+        sanitizeOptions,
+        tone,
+        intensity
+      );
     } else {
       try {
         rewritten = await invokeLLM({
@@ -100,7 +106,13 @@ export async function POST(request: NextRequest) {
           err instanceof Error ? err.message : "Erro ao chamar provedor LLM.";
         providerUsed = "local";
         fallbackReason = `${message} Usando limpeza e humanização local.`;
-        rewritten = humanizeLocally(rawText, resolvedLanguage, sanitizeOptions);
+        rewritten = humanizeLocally(
+          rawText,
+          resolvedLanguage,
+          sanitizeOptions,
+          tone,
+          intensity
+        );
       }
     }
 

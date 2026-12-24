@@ -134,7 +134,9 @@ export async function runHumanize(
     rewritten = humanizeLocally(
       params.text,
       resolvedLanguage,
-      params.sanitizeOptions
+      params.sanitizeOptions,
+      params.tone,
+      params.intensity
     );
   } else {
     const { systemPrompt, userPrompt } = buildHumanizePrompts(
@@ -165,7 +167,9 @@ export async function runHumanize(
       rewritten = humanizeLocally(
         params.text,
         resolvedLanguage,
-        params.sanitizeOptions
+        params.sanitizeOptions,
+        params.tone,
+        params.intensity
       );
     }
   }

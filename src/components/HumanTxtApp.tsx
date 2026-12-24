@@ -414,6 +414,7 @@ export default function HumanTxtApp() {
           <div className="flex flex-wrap items-center gap-2">
             <select
               aria-label="Tom do texto"
+              title="Define o estilo dos conectivos e expressões (funciona no modo offline e com IA)"
               value={tone}
               onChange={(e) => setTone(e.target.value as HumanizeTone)}
               className="h-8 bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-xs text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
@@ -426,6 +427,7 @@ export default function HumanTxtApp() {
 
             <select
               aria-label="Nível de reescrita"
+              title="Leve: limpa marcas e introduções; Equilibrada: adapta clichês ao tom; Profunda: também divide frases longas (funciona no modo offline e com IA)"
               value={intensity}
               onChange={(e) =>
                 setIntensity(e.target.value as HumanizeIntensity)
@@ -561,7 +563,7 @@ export default function HumanTxtApp() {
                   disabled={!inputText.trim() || isProcessing}
                   title={
                     provider === "local"
-                      ? "Limpa marcas e aplica ajustes locais para deixar o texto mais natural"
+                      ? "Limpa marcas e aplica ajustes locais de tom e intensidade para deixar o texto mais natural"
                       : `Limpa marcas e reescreve usando ${activeProviderLabel}`
                   }
                   className="flex-1 sm:flex-none h-9 px-4 rounded-lg text-xs font-medium bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98]"

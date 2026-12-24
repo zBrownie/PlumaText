@@ -87,6 +87,68 @@ describe("humanizeLocally", () => {
     assert.ok(!/vale ressaltar/i.test(output));
     assert.ok(!/papel crucial/i.test(output));
   });
+
+  it("respects intensity='light' by sanitizing and stripping blatant filler intros while preserving wording", () => {
+    const ptInput =
+      "Vale ressaltar que\u200B o sistema desempenha um papel crucial. Em suma, funciona.";
+    const ptLight = humanizeLocally(ptInput, "pt", undefined, "natural", "light");
+    assert.ok(!ptLight.includes("\u200B"));
+    assert.ok(!/vale ressaltar/i.test(ptLight));
+    assert.ok(/desempenha um papel crucial/i.test(ptLight));
+    assert.ok(/em suma,/i.test(ptLight));
+
+    const enInput =
+      "It is worth noting that\u200B this is a testament to speed. Moreover, it works.";
+    const enLight = humanizeLocally(enInput, "en", undefined, "natural", "light");
+    assert.ok(!enLight.includes("\u200B"));
+    assert.ok(!/it is worth noting that/i.test(enLight));
+    assert.ok(/a testament to/i.test(enLight));
+    assert.ok(/moreover,/i.test(enLight));
+  });
+
+  it("applies tone-aware connectors in 'balanced' mode for PT and EN", () => {
+    const ptInput = "Além disso, o plano funciona. Em suma, vale a pena.";
+    const ptCasual = humanizeLocally(ptInput, "pt", undefined, "casual", "balanced");
+    const ptProf = humanizeLocally(ptInput, "pt", undefined, "professional", "balanced");
+    const ptAcad = humanizeLocally(ptInput, "pt", undefined, "academic", "balanced");
+    const ptNat = humanizeLocally(ptInput, "pt", undefined, "natural", "balanced");
+
+    assert.ok(ptCasual.includes("E tem mais:"), `PT casual: ${ptCasual}`);
+    assert.ok(ptCasual.includes("No fim das contas,"), `PT casual: ${ptCasual}`);
+    assert.ok(ptProf.includes("Além disso,"), `PT prof: ${ptProf}`);
+    assert.ok(ptProf.includes("Em resumo,"), `PT prof: ${ptProf}`);
+    assert.ok(ptAcad.includes("Adicionalmente,"), `PT acad: ${ptAcad}`);
+    assert.ok(ptAcad.includes("Em síntese,"), `PT acad: ${ptAcad}`);
+    assert.notEqual(ptNat, ptAcad);
+
+    const enInput = "Furthermore, the plan works. In conclusion, it helps.";
+    const enCasual = humanizeLocally(enInput, "en", undefined, "casual", "balanced");
+    const enProf = humanizeLocally(enInput, "en", undefined, "professional", "balanced");
+    const enAcad = humanizeLocally(enInput, "en", undefined, "academic", "balanced");
+
+    assert.ok(enCasual.includes("Plus,"), `EN casual: ${enCasual}`);
+    assert.ok(enCasual.includes("All in all,"), `EN casual: ${enCasual}`);
+    assert.ok(enProf.includes("Also,"), `EN prof: ${enProf}`);
+    assert.ok(enProf.includes("In short,"), `EN prof: ${enProf}`);
+    assert.ok(enAcad.includes("In addition,"), `EN acad: ${enAcad}`);
+    assert.ok(enAcad.includes("In summary,"), `EN acad: ${enAcad}`);
+  });
+
+  it("splits long compound sentences in 'deep' mode while applying tone", () => {
+    const ptInput =
+      "O processo ficou mais rápido; além disso, a equipe ganhou clareza, além disso, os erros caíram.";
+    const ptDeep = humanizeLocally(ptInput, "pt", undefined, "professional", "deep");
+    assert.ok(!ptDeep.includes(";"), `Expected no semicolon: ${ptDeep}`);
+    const ptSentences = ptDeep.split(/[.!?]\s+/).filter(Boolean);
+    assert.ok(ptSentences.length >= 3, `Expected >= 3 sentences, got: ${ptDeep}`);
+
+    const enInput =
+      "The workflow is faster; moreover, the team communicates better, moreover, errors dropped.";
+    const enDeep = humanizeLocally(enInput, "en", undefined, "academic", "deep");
+    assert.ok(!enDeep.includes(";"), `Expected no semicolon: ${enDeep}`);
+    const enSentences = enDeep.split(/[.!?]\s+/).filter(Boolean);
+    assert.ok(enSentences.length >= 3, `Expected >= 3 sentences, got: ${enDeep}`);
+  });
 });
 
 describe("buildTranslatePrompts", () => {
@@ -208,6 +270,32 @@ describe("getVerdictLabel & offline clientEngine", () => {
     assert.equal(result.providerUsed, "local");
     assert.ok(!result.humanizedText.includes("\u200B"));
     assert.ok(!result.humanizedText.includes("\u2014"));
+  });
+
+  it("forwards tone and intensity to local humanization in runHumanize", async () => {
+    const baseText =
+      "Além disso, o projeto avançou; além disso, em suma, deu certo.";
+    const casualLight = await runHumanize({
+      text: baseText,
+      language: "pt",
+      tone: "casual",
+      intensity: "light",
+      provider: "local",
+      sanitizeOptions: {},
+    });
+    const academicDeep = await runHumanize({
+      text: baseText,
+      language: "pt",
+      tone: "academic",
+      intensity: "deep",
+      provider: "local",
+      sanitizeOptions: {},
+    });
+
+    assert.ok(casualLight.humanizedText.includes(";"));
+    assert.ok(!academicDeep.humanizedText.includes(";"));
+    assert.ok(academicDeep.humanizedText.includes("Adicionalmente,"));
+    assert.ok(academicDeep.humanizedText.includes("Em síntese,"));
   });
 
   it("handles non-JSON server error responses cleanly in runTranslate", async () => {
