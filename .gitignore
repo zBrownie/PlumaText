@@ -44,3 +44,4 @@ next-env.d.ts
 # tauri
 /src-tauri/target/
 /.tauri-api-backup/
+*.tauri-bak

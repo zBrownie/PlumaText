@@ -78,7 +78,7 @@ function loadSavedSettings(): {
     const rememberApiKey = Boolean(parsed.rememberApiKey);
     const apiKey = rememberApiKey
       ? parsed.apiKey ?? ""
-      : sessionKey || parsed.apiKey || "";
+      : sessionKey;
     return {
       provider,
       apiKey,

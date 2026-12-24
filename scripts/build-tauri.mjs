@@ -13,8 +13,11 @@ const backedUp = [];
 
 try {
   for (const routePath of routesToSkipInExport) {
+    const bakPath = `${routePath}.tauri-bak`;
+    if (!fs.existsSync(routePath) && fs.existsSync(bakPath)) {
+      fs.renameSync(bakPath, routePath);
+    }
     if (fs.existsSync(routePath)) {
-      const bakPath = `${routePath}.tauri-bak`;
       fs.renameSync(routePath, bakPath);
       backedUp.push({ routePath, bakPath });
     }

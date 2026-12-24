@@ -9,9 +9,9 @@ import {
   parseJsonBody,
   validateTextInput,
 } from "../apiGuard";
-import { runHumanize } from "../clientEngine";
+import { runHumanize, runTranslate } from "../clientEngine";
 import { buildHumanizePrompts, humanizeLocally } from "../humanizer";
-import { validateOllamaUrl } from "../llmClient";
+import { invokeLLM, validateOllamaUrl } from "../llmClient";
 import { isTauriRuntime } from "../runtime";
 import { buildTranslatePrompts } from "../translator";
 
@@ -208,5 +208,100 @@ describe("getVerdictLabel & offline clientEngine", () => {
     assert.equal(result.providerUsed, "local");
     assert.ok(!result.humanizedText.includes("\u200B"));
     assert.ok(!result.humanizedText.includes("\u2014"));
+  });
+
+  it("handles non-JSON server error responses cleanly in runTranslate", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () =>
+      new Response("<html>502 Bad Gateway</html>", {
+        status: 502,
+        headers: { "content-type": "text/html" },
+      });
+
+    try {
+      await assert.rejects(
+        () =>
+          runTranslate({
+            text: "Hello",
+            targetLanguage: "pt",
+            tone: "natural",
+            provider: "openai",
+            apiKey: "sk-test",
+            sanitizeOptions: {},
+          }),
+        /HTTP 502/
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+describe("invokeLLM", () => {
+  it("requires an API key for external providers", async () => {
+    await assert.rejects(
+      () =>
+        invokeLLM({
+          provider: "openai",
+          systemPrompt: "sys",
+          userPrompt: "usr",
+        }),
+      /OpenAI/
+    );
+  });
+
+  it("sends Gemini API key in x-goog-api-key header instead of URL query", async () => {
+    const originalFetch = globalThis.fetch;
+    let capturedUrl = "";
+    let capturedHeaders: Record<string, string> = {};
+
+    globalThis.fetch = async (input, init) => {
+      capturedUrl = String(input);
+      capturedHeaders = Object.fromEntries(
+        new Headers(init?.headers).entries()
+      );
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: "Texto humanizado" }] } }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    };
+
+    try {
+      const output = await invokeLLM({
+        provider: "gemini",
+        systemPrompt: "sys",
+        userPrompt: "usr",
+        apiKey: "gem-secret-123",
+        model: "gemini-2.5-flash",
+      });
+      assert.equal(output, "Texto humanizado");
+      assert.ok(!capturedUrl.includes("gem-secret-123"));
+      assert.equal(capturedHeaders["x-goog-api-key"], "gem-secret-123");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("surfaces HTTP error details from providers", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () =>
+      new Response("Unauthorized", { status: 401 });
+
+    try {
+      await assert.rejects(
+        () =>
+          invokeLLM({
+            provider: "anthropic",
+            systemPrompt: "sys",
+            userPrompt: "usr",
+            apiKey: "bad-key",
+          }),
+        /Anthropic API error \(401\)/
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });
