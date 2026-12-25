@@ -14,7 +14,13 @@ import {
   runHumanizeAndTranslate,
   runTranslate,
 } from "../clientEngine";
-import { buildHumanizePrompts, humanizeLocally } from "../humanizer";
+import {
+  buildHumanizePrompts,
+  humanizeLocally,
+  protectTerms,
+  replaceClichePhrase,
+} from "../humanizer";
+import { detectPII, maskPII } from "../piiDetector";
 import {
   invokeLLM,
   invokeLLMStream,
@@ -987,6 +993,76 @@ describe("textDiff (X-Ray & Word Diff)", () => {
     assert.ok(diff.some((d) => d.type === "equal" && d.value.includes("hoje.")));
   });
 });
+
+describe("piiDetector", () => {
+  it("detects emails, CPFs, phone numbers, and API tokens", () => {
+    const sample =
+      "Contato: maria@empresa.com, CPF 123.456.789-00, tel (11) 98765-4321 e chave sk-proj1234567890abcdef.";
+    const matches = detectPII(sample);
+    const types = matches.map((m) => m.type);
+
+    assert.ok(types.includes("email"));
+    assert.ok(types.includes("cpf"));
+    assert.ok(types.includes("phone"));
+    assert.ok(types.includes("token"));
+  });
+
+  it("masks detected PII with numbered placeholders", () => {
+    const sample =
+      "Envie para joao@teste.com ou ana@teste.com. CPF: 111.222.333-44.";
+    const { maskedText, replacements } = maskPII(sample);
+
+    assert.ok(maskedText.includes("[EMAIL_1]"));
+    assert.ok(maskedText.includes("[EMAIL_2]"));
+    assert.ok(maskedText.includes("[CPF_1]"));
+    assert.ok(!maskedText.includes("joao@teste.com"));
+    assert.ok(!maskedText.includes("111.222.333-44"));
+    assert.equal(replacements.length, 3);
+  });
+});
+
+describe("protected glossary & 1-click pattern fixes", () => {
+  it("preserves protected terms, inline code, and URLs in protectTerms and humanizeLocally", () => {
+    const input =
+      "Vale ressaltar que `Next.js` e https://pluma.app desempenham um papel crucial no PlumaEngine.";
+    const protectedRes = protectTerms(input, ["PlumaEngine"]);
+    assert.ok(!protectedRes.protectedText.includes("PlumaEngine"));
+    assert.ok(!protectedRes.protectedText.includes("`Next.js`"));
+    assert.ok(!protectedRes.protectedText.includes("https://pluma.app"));
+    assert.equal(protectedRes.restore(protectedRes.protectedText), input);
+
+    const out = humanizeLocally(
+      "Vale ressaltar que PlumaCore desempenha um papel crucial.",
+      "pt",
+      {},
+      "natural",
+      "balanced",
+      ["PlumaCore"]
+    );
+    assert.ok(out.includes("PlumaCore"));
+    assert.ok(!/vale ressaltar/i.test(out));
+  });
+
+  it("replaces flagged cliché phrases with 1 click via replaceClichePhrase", () => {
+    const pt = replaceClichePhrase(
+      "Vale ressaltar que isso funciona. Em suma, é bom.",
+      "vale ressaltar",
+      "pt"
+    );
+    assert.ok(pt.replacedCount >= 1);
+    assert.ok(!/vale ressaltar/i.test(pt.updatedText));
+
+    const en = replaceClichePhrase(
+      "In conclusion, this is a testament to speed.",
+      "a testament to",
+      "en"
+    );
+    assert.ok(en.replacedCount >= 1);
+    assert.ok(!/a testament to/i.test(en.updatedText));
+    assert.ok(en.updatedText.includes("proof of"));
+  });
+});
+
 
 
 

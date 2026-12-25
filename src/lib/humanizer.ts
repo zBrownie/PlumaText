@@ -14,6 +14,7 @@ export interface HumanizeConfig {
   model?: string;
   ollamaUrl?: string;
   sanitizeOptions?: SanitizeOptions;
+  protectedTerms?: string[];
 }
 
 const PT_FILLER_INTROS: Array<[RegExp, string]> = [
@@ -221,6 +222,215 @@ function capitalizeSentenceStarts(text: string): string {
   });
 }
 
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Protects user-specified glossary terms (plus inline code and URLs)
+ * with deterministic placeholders and returns a `restore` function.
+ */
+export function protectTerms(
+  text: string,
+  terms: string[],
+  preserveCodeAndUrls = true
+): { protectedText: string; restore: (output: string) => string } {
+  const cleanTerms = Array.from(
+    new Set(terms.map((t) => t.trim()).filter(Boolean))
+  ).sort((a, b) => b.length - a.length);
+
+  const patterns: RegExp[] = [];
+  if (preserveCodeAndUrls) {
+    patterns.push(/`[^`\n]+`/g);
+    patterns.push(/https?:\/\/[^\s)>\]"']+/g);
+  }
+  for (const term of cleanTerms) {
+    patterns.push(new RegExp(escapeRegExp(term), "g"));
+  }
+
+  if (patterns.length === 0) {
+    return { protectedText: text, restore: (out) => out };
+  }
+
+  const hits: Array<{ start: number; end: number; value: string }> = [];
+  for (const re of patterns) {
+    re.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text)) !== null) {
+      hits.push({ start: m.index, end: m.index + m[0].length, value: m[0] });
+      if (m[0].length === 0) break;
+    }
+  }
+
+  if (hits.length === 0) {
+    return { protectedText: text, restore: (out) => out };
+  }
+
+  hits.sort((a, b) => a.start - b.start || b.end - a.end);
+
+  const entries: Array<{ placeholder: string; value: string }> = [];
+  let protectedText = "";
+  let cursor = 0;
+
+  for (const hit of hits) {
+    if (hit.start < cursor) continue;
+    const placeholder = `__PLUMA_TERM_${entries.length}__`;
+    protectedText += text.slice(cursor, hit.start) + placeholder;
+    entries.push({ placeholder, value: hit.value });
+    cursor = hit.end;
+  }
+  protectedText += text.slice(cursor);
+
+  const restore = (output: string): string => {
+    let restored = output;
+    for (const { placeholder, value } of entries) {
+      restored = restored.split(placeholder).join(value);
+    }
+    return restored;
+  };
+
+  return { protectedText, restore };
+}
+
+/**
+ * Replaces a flagged AI cliché phrase in one click with a natural alternative.
+ */
+export function replaceClichePhrase(
+  text: string,
+  phrase: string,
+  language: SupportedLanguage
+): { updatedText: string; replacedCount: number; suggestion: string } {
+  const normalized = phrase.toLowerCase();
+  let rules: Array<[RegExp, string]> = [];
+  let suggestion = "";
+
+  if (language === "pt") {
+    if (normalized.includes("vale ressaltar")) {
+      rules = [[/\b[Vv]ale ressaltar que\s+/g, ""]];
+      suggestion = "(removido)";
+    } else if (normalized.includes("em suma")) {
+      rules = [
+        [/\b[Ee]m suma,\s*/g, "No fim das contas, "],
+        [/\b[Ee]m última análise,\s*/g, "Pensando bem, "],
+        [/\b[Ee]m conclusão,\s*/g, "Resumindo, "],
+      ];
+      suggestion = "No fim das contas,";
+    } else if (normalized.includes("papel")) {
+      rules = [
+        [
+          /\bdesempenha um papel (?:crucial|fundamental|vital|central)\b/gi,
+          "faz muita diferença",
+        ],
+      ];
+      suggestion = "faz muita diferença";
+    } else if (normalized.includes("nesse contexto")) {
+      rules = [
+        [/\b[Nn]esse contexto,\s*/g, "Nessa linha, "],
+        [/\b[Dd]iante desse cenário,\s*/g, "Com isso, "],
+        [/\b[Nn]o cenário atual,\s*/g, "Hoje em dia, "],
+      ];
+      suggestion = "Nessa linha,";
+    } else if (normalized.includes("fundamental")) {
+      rules = [
+        [/\b[Éé] (?:fundamental|imprescindível|crucial|importante) destacar que\s+/g, ""],
+        [/\b[Éé] (?:fundamental|imprescindível|crucial)\b/gi, "vale"],
+      ];
+      suggestion = "vale / (removido)";
+    } else if (normalized.includes("ampla gama")) {
+      rules = [
+        [/\buma ampla gama de\b/gi, "vários"],
+        [/\bvasta gama de\b/gi, "muitos"],
+        [/\bdiversas nuances\b/gi, "vários detalhes"],
+      ];
+      suggestion = "vários";
+    } else if (normalized.includes("mergulhar")) {
+      rules = [
+        [/\bmergulhar profundamente\b/gi, "olhar mais de perto"],
+        [/\b(?:mergulhar|desvendar)\b/gi, "explorar"],
+      ];
+      suggestion = "explorar";
+    } else if (normalized.includes("conectivos")) {
+      rules = [
+        [/\b[Aa]lém disso,\s*/g, "E também, "],
+        [/\b[Pp]ortanto,\s*/g, "Por isso, "],
+        [/\b[Nn]o entanto,\s*/g, "Mas, "],
+      ];
+      suggestion = "E também, / Por isso,";
+    }
+  } else {
+    if (normalized.includes("worth noting") || normalized.includes("needless")) {
+      rules = [
+        [/\b[Ii]t is worth noting that\s+/g, ""],
+        [/\b[Ii]t's important to note that\s+/g, ""],
+        [/\b[Nn]eedless to say,\s*/g, ""],
+      ];
+      suggestion = "(removed)";
+    } else if (normalized.includes("in conclusion")) {
+      rules = [
+        [/\b[Ii]n conclusion,\s*/g, "All in all, "],
+        [/\b[Tt]o summarize,\s*/g, "In short, "],
+      ];
+      suggestion = "All in all,";
+    } else if (normalized.includes("moreover")) {
+      rules = [
+        [/\b[Mm]oreover,\s*/g, "On top of that, "],
+        [/\b[Ff]urthermore,\s*/g, "Plus, "],
+        [/\b[Aa]dditionally,\s*/g, "Also, "],
+      ];
+      suggestion = "Plus, / Also,";
+    } else if (normalized.includes("role")) {
+      rules = [[/\bplays a (?:crucial|pivotal|vital) role\b/gi, "matters a lot"]];
+      suggestion = "matters a lot";
+    } else if (normalized.includes("delve")) {
+      rules = [[/\b(?:delve|delving|delves)\b/gi, "explore"]];
+      suggestion = "explore";
+    } else if (normalized.includes("landscape")) {
+      rules = [[/\bever-evolving landscape\b/gi, "fast-changing space"]];
+      suggestion = "fast-changing space";
+    } else if (normalized.includes("testament")) {
+      rules = [[/\ba testament to\b/gi, "proof of"]];
+      suggestion = "proof of";
+    } else if (normalized.includes("utilize") || normalized.includes("leverage")) {
+      rules = [
+        [/\butilize\b/gi, "use"],
+        [/\bleverage\b/gi, "use"],
+      ];
+      suggestion = "use";
+    } else if (normalized.includes("foster") || normalized.includes("seamless")) {
+      rules = [
+        [/\bfoster\b/gi, "encourage"],
+        [/\bseamless\b/gi, "smooth"],
+      ];
+      suggestion = "encourage / smooth";
+    }
+  }
+
+  if (rules.length === 0) {
+    const cleanPhrase = phrase.split("/")[0]?.trim();
+    if (cleanPhrase && cleanPhrase.length >= 3) {
+      rules = [[new RegExp(`\\b${escapeRegExp(cleanPhrase)}\\b\\s*`, "gi"), ""]];
+      suggestion = "(removido)";
+    }
+  }
+
+  let updatedText = text;
+  let replacedCount = 0;
+
+  for (const [pattern, replacement] of rules) {
+    updatedText = updatedText.replace(pattern, () => {
+      replacedCount += 1;
+      return replacement;
+    });
+  }
+
+  if (replacedCount > 0) {
+    updatedText = updatedText.replace(/ {2,}/g, " ");
+    updatedText = capitalizeSentenceStarts(updatedText.trim());
+  }
+
+  return { updatedText, replacedCount, suggestion };
+}
+
 /**
  * Deterministic local humanizer fallback that strips hidden markers,
  * normalizes AI typography, and adapts clichés/connectors to tone & intensity.
@@ -230,9 +440,16 @@ export function humanizeLocally(
   language: SupportedLanguage,
   sanitizeOptions?: SanitizeOptions,
   tone: HumanizeTone = "natural",
-  intensity: HumanizeIntensity = "balanced"
+  intensity: HumanizeIntensity = "balanced",
+  protectedTerms: string[] = []
 ): string {
-  let result = sanitizeText(text, sanitizeOptions).cleanedText;
+  const sanitized = sanitizeText(text, sanitizeOptions).cleanedText;
+  const { protectedText, restore } = protectTerms(
+    sanitized,
+    protectedTerms,
+    protectedTerms.length > 0
+  );
+  let result = protectedText;
 
   const fillerRules = language === "pt" ? PT_FILLER_INTROS : EN_FILLER_INTROS;
   for (const [pattern, replacement] of fillerRules) {
@@ -261,14 +478,15 @@ export function humanizeLocally(
 
   result = result.replace(/ {2,}/g, " ");
   result = capitalizeSentenceStarts(result.trim());
-  return result;
+  return restore(result);
 }
 
 export function buildHumanizePrompts(
   cleanText: string,
   language: SupportedLanguage,
   tone: HumanizeTone,
-  intensity: HumanizeIntensity
+  intensity: HumanizeIntensity,
+  protectedTerms: string[] = []
 ): { systemPrompt: string; userPrompt: string } {
   const langLabel =
     language === "pt" ? "Brazilian Portuguese (PT-BR)" : "English";
@@ -289,17 +507,27 @@ export function buildHumanizePrompts(
       "Substantially rephrase and restructure paragraphs for maximum human burstiness and natural flow, while preserving every factual detail.",
   };
 
-  const systemPrompt = [
-    `You are an expert human editor rewriting text in ${langLabel}.`,
-    `Target tone: ${toneInstruction[tone]}.`,
-    `Rewrite intensity: ${intensityInstruction[intensity]}`,
-    "Strict rules:",
+  const cleanProtected = protectedTerms.map((t) => t.trim()).filter(Boolean);
+  const rules = [
     "1. Preserve the exact meaning, facts, and language of the input.",
     "2. Vary sentence length (mix short, direct sentences with longer ones).",
     "3. NEVER use em-dashes (—) or en-dashes (–). Use commas, parentheses, or periods instead.",
     "4. NEVER use AI clichés (such as 'vale ressaltar', 'em suma', 'desempenha um papel crucial', 'nesse contexto', 'delve', 'tapestry', 'it is worth noting', 'moreover', 'furthermore', 'testament to').",
     "5. Use standard ASCII quotes and normal spaces only.",
     "6. Output ONLY the rewritten text—no preamble, no explanations, no quotes wrapping the response.",
+  ];
+  if (cleanProtected.length > 0) {
+    rules.push(
+      `7. NEVER alter, translate, or paraphrase these protected terms (keep them verbatim): ${cleanProtected.join(", ")}.`
+    );
+  }
+
+  const systemPrompt = [
+    `You are an expert human editor rewriting text in ${langLabel}.`,
+    `Target tone: ${toneInstruction[tone]}.`,
+    `Rewrite intensity: ${intensityInstruction[intensity]}`,
+    "Strict rules:",
+    ...rules,
   ].join("\n");
 
   const userPrompt = `Rewrite the following text so it reads naturally as if written by a human:\n\n${cleanText}`;

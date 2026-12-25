@@ -32,6 +32,7 @@ export interface ClientHumanizeParams {
   model?: string;
   ollamaUrl?: string;
   sanitizeOptions: SanitizeOptions;
+  protectedTerms?: string[];
   onChunk?: (chunk: string) => void;
 }
 
@@ -54,6 +55,7 @@ export interface ClientTranslateParams {
   model?: string;
   ollamaUrl?: string;
   sanitizeOptions: SanitizeOptions;
+  protectedTerms?: string[];
   onChunk?: (chunk: string) => void;
 }
 
@@ -218,14 +220,16 @@ export async function runHumanize(
       resolvedLanguage,
       params.sanitizeOptions,
       params.tone,
-      params.intensity
+      params.intensity,
+      params.protectedTerms
     );
   } else {
     const { systemPrompt, userPrompt } = buildHumanizePrompts(
       beforeSanitize.cleanedText,
       resolvedLanguage,
       params.tone,
-      params.intensity
+      params.intensity,
+      params.protectedTerms
     );
 
     try {
@@ -263,7 +267,8 @@ export async function runHumanize(
         resolvedLanguage,
         params.sanitizeOptions,
         params.tone,
-        params.intensity
+        params.intensity,
+        params.protectedTerms
       );
     }
   }
@@ -324,7 +329,8 @@ export async function runTranslate(
   const { systemPrompt, userPrompt } = buildTranslatePrompts(
     cleanInput,
     params.targetLanguage,
-    params.tone
+    params.tone,
+    params.protectedTerms
   );
 
   const translatedRaw = onChunk
@@ -403,6 +409,7 @@ export async function runHumanizeAndTranslate(
     model: params.model,
     ollamaUrl: params.ollamaUrl,
     sanitizeOptions: params.sanitizeOptions,
+    protectedTerms: params.protectedTerms,
     onChunk,
   });
 

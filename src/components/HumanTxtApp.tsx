@@ -16,7 +16,9 @@ import {
   HumanizeIntensity,
   HumanizeTone,
   LLMProvider,
+  replaceClichePhrase,
 } from "@/lib/humanizer";
+import { detectPII, maskPII, PIIMatch } from "@/lib/piiDetector";
 import {
   runHumanize,
   runHumanizeAndTranslate,
@@ -175,6 +177,12 @@ export default function HumanTxtApp() {
   const [outputViewMode, setOutputViewMode] = useState<"result" | "diff">(
     "result"
   );
+  const [showGlossary, setShowGlossary] = useState<boolean>(false);
+  const [protectedTermsInput, setProtectedTermsInput] = useState<string>("");
+  const [piiPrompt, setPiiPrompt] = useState<{
+    action: "humanize" | "translate" | "humanizeAndTranslate";
+    matches: PIIMatch[];
+  } | null>(null);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
@@ -239,8 +247,16 @@ export default function HumanTxtApp() {
     [outputViewMode, inputText, outputText]
   );
 
-  async function handleHumanize() {
-    if (!inputText.trim()) return;
+  const protectedTerms = useMemo(
+    () =>
+      protectedTermsInput
+        .split(/[,;\n]+/)
+        .map((t) => t.trim())
+        .filter(Boolean),
+    [protectedTermsInput]
+  );
+
+  async function executeHumanize(textToSend: string) {
     setIsProcessing(true);
     setErrorMsg(null);
     setFallbackNotice(null);
@@ -250,7 +266,7 @@ export default function HumanTxtApp() {
 
     try {
       const data = await runHumanize({
-        text: inputText,
+        text: textToSend,
         language,
         tone,
         intensity,
@@ -259,6 +275,7 @@ export default function HumanTxtApp() {
         model: model.trim() || undefined,
         ollamaUrl: ollamaUrl.trim() || undefined,
         sanitizeOptions,
+        protectedTerms,
         onChunk: (chunk) => setOutputText((prev) => prev + chunk),
       });
 
@@ -275,6 +292,18 @@ export default function HumanTxtApp() {
     } finally {
       setIsProcessing(false);
     }
+  }
+
+  async function handleHumanize() {
+    if (!inputText.trim()) return;
+    if (provider !== "local" && provider !== "ollama") {
+      const matches = detectPII(inputText);
+      if (matches.length > 0) {
+        setPiiPrompt({ action: "humanize", matches });
+        return;
+      }
+    }
+    await executeHumanize(inputText);
   }
 
   function handleCleanOnly() {
@@ -301,9 +330,7 @@ export default function HumanTxtApp() {
     }
   }
 
-  async function handleTranslate() {
-    const sourceText = outputText.trim() ? outputText : inputText;
-    if (!sourceText.trim() || provider === "local") return;
+  async function executeTranslate(sourceText: string) {
     setIsTranslating(true);
     setErrorMsg(null);
     setFallbackNotice(null);
@@ -321,6 +348,7 @@ export default function HumanTxtApp() {
         model: model.trim() || undefined,
         ollamaUrl: ollamaUrl.trim() || undefined,
         sanitizeOptions,
+        protectedTerms,
         onChunk: (chunk) => setOutputText((prev) => prev + chunk),
       });
 
@@ -336,8 +364,20 @@ export default function HumanTxtApp() {
     }
   }
 
-  async function handleHumanizeAndTranslate() {
-    if (!inputText.trim() || provider === "local") return;
+  async function handleTranslate() {
+    const sourceText = outputText.trim() ? outputText : inputText;
+    if (!sourceText.trim() || provider === "local") return;
+    if (provider !== "ollama") {
+      const matches = detectPII(sourceText);
+      if (matches.length > 0) {
+        setPiiPrompt({ action: "translate", matches });
+        return;
+      }
+    }
+    await executeTranslate(sourceText);
+  }
+
+  async function executeHumanizeAndTranslate(textToSend: string) {
     setIsProcessing(true);
     setIsTranslating(true);
     setErrorMsg(null);
@@ -348,7 +388,7 @@ export default function HumanTxtApp() {
 
     try {
       const data = await runHumanizeAndTranslate({
-        text: inputText,
+        text: textToSend,
         language,
         tone,
         intensity,
@@ -357,6 +397,7 @@ export default function HumanTxtApp() {
         model: model.trim() || undefined,
         ollamaUrl: ollamaUrl.trim() || undefined,
         sanitizeOptions,
+        protectedTerms,
         targetLanguage: targetLang,
         onChunk: (chunk) => setOutputText((prev) => prev + chunk),
       });
@@ -376,6 +417,49 @@ export default function HumanTxtApp() {
     } finally {
       setIsProcessing(false);
       setIsTranslating(false);
+    }
+  }
+
+  async function handleHumanizeAndTranslate() {
+    if (!inputText.trim() || provider === "local") return;
+    if (provider !== "ollama") {
+      const matches = detectPII(inputText);
+      if (matches.length > 0) {
+        setPiiPrompt({ action: "humanizeAndTranslate", matches });
+        return;
+      }
+    }
+    await executeHumanizeAndTranslate(inputText);
+  }
+
+  async function handlePiiConfirm(maskBeforeSending: boolean) {
+    if (!piiPrompt) return;
+    const { action } = piiPrompt;
+    setPiiPrompt(null);
+
+    const rawSource =
+      action === "translate" && outputText.trim() ? outputText : inputText;
+    const finalSource = maskBeforeSending
+      ? maskPII(rawSource).maskedText
+      : rawSource;
+
+    if (action === "humanize") {
+      await executeHumanize(finalSource);
+    } else if (action === "translate") {
+      await executeTranslate(finalSource);
+    } else {
+      await executeHumanizeAndTranslate(finalSource);
+    }
+  }
+
+  function handleApplyPatternFix(phrase: string) {
+    const { updatedText, replacedCount } = replaceClichePhrase(
+      inputText,
+      phrase,
+      liveAnalysis.language
+    );
+    if (replacedCount > 0) {
+      setInputText(updatedText);
     }
   }
 
@@ -536,8 +620,84 @@ export default function HumanTxtApp() {
               <option value="pt">Português</option>
               <option value="en">Inglês</option>
             </select>
+
+            <button
+              type="button"
+              onClick={() => setShowGlossary((v) => !v)}
+              aria-expanded={showGlossary}
+              title="Defina termos, marcas ou códigos que não devem ser alterados nem traduzidos"
+              className={`h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg text-xs border transition-colors ${
+                showGlossary || protectedTerms.length > 0
+                  ? "bg-[var(--bg-raised)] border-[var(--accent)]/40 text-[var(--text-primary)]"
+                  : "bg-[var(--bg-card)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <span>Termos protegidos</span>
+              {protectedTerms.length > 0 && (
+                <span className="px-1 rounded bg-[var(--accent)]/15 text-[var(--accent)] font-medium tabular-nums">
+                  {protectedTerms.length}
+                </span>
+              )}
+            </button>
           </div>
         </div>
+
+        {showGlossary && (
+          <div className="bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-xl p-3 flex flex-col sm:flex-row sm:items-center gap-2.5">
+            <label
+              htmlFor="pluma-glossary"
+              className="text-xs font-medium text-[var(--text-secondary)] shrink-0"
+            >
+              Glossário (separado por vírgula):
+            </label>
+            <input
+              id="pluma-glossary"
+              type="text"
+              value={protectedTermsInput}
+              onChange={(e) => setProtectedTermsInput(e.target.value)}
+              placeholder="Ex.: Pluma, Next.js, API, LGPD"
+              className="flex-1 h-8 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            />
+          </div>
+        )}
+
+        {piiPrompt && (
+          <div className="bg-amber-600/10 border border-amber-600/25 text-amber-900 dark:text-amber-200 px-4 py-3 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+            <div>
+              <strong className="font-semibold">
+                Detectamos possíveis dados sensíveis
+              </strong>{" "}
+              (
+              {Array.from(
+                new Set(piiPrompt.matches.map((m) => m.label))
+              ).join(", ")}
+              ). Deseja mascarar antes de enviar para a IA?
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => handlePiiConfirm(true)}
+                className="h-8 px-3 rounded-lg font-medium bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white transition-colors"
+              >
+                Mascarar e enviar
+              </button>
+              <button
+                type="button"
+                onClick={() => handlePiiConfirm(false)}
+                className="h-8 px-3 rounded-lg font-medium bg-[var(--bg-card)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-colors"
+              >
+                Enviar mesmo assim
+              </button>
+              <button
+                type="button"
+                onClick={() => setPiiPrompt(null)}
+                className="h-8 px-2.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        )}
 
         {errorMsg && (
           <div className="bg-red-600/10 border border-red-600/20 text-red-700 dark:text-red-300 px-4 py-3 rounded-xl text-xs">
@@ -907,7 +1067,11 @@ export default function HumanTxtApp() {
 
         {/* Friendly Diagnostic & Collapsible Technical Details */}
         {inputText.trim() && (
-          <DiagnosticPanel analysis={liveAnalysis} sanitize={liveSanitize} />
+          <DiagnosticPanel
+            analysis={liveAnalysis}
+            sanitize={liveSanitize}
+            onApplyPatternFix={handleApplyPatternFix}
+          />
         )}
       </main>
 

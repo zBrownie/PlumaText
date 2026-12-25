@@ -25,6 +25,7 @@ interface HumanizeRequestBody {
   model?: string;
   ollamaUrl?: string;
   sanitizeOptions?: SanitizeOptions;
+  protectedTerms?: string[];
   stream?: boolean;
 }
 
@@ -53,6 +54,9 @@ export async function POST(request: NextRequest) {
     const intensity: HumanizeIntensity = body.intensity ?? "balanced";
     const requestedProvider: LLMProvider = body.provider ?? "local";
     const sanitizeOptions: SanitizeOptions = body.sanitizeOptions ?? {};
+    const protectedTerms: string[] = Array.isArray(body.protectedTerms)
+      ? body.protectedTerms
+      : [];
 
     if (requestedProvider === "ollama") {
       return NextResponse.json(
@@ -77,7 +81,8 @@ export async function POST(request: NextRequest) {
       beforeSanitize.cleanedText,
       resolvedLanguage,
       tone,
-      intensity
+      intensity,
+      protectedTerms
     );
 
     if (body.stream === true) {
@@ -101,7 +106,8 @@ export async function POST(request: NextRequest) {
                 resolvedLanguage,
                 sanitizeOptions,
                 tone,
-                intensity
+                intensity,
+                protectedTerms
               );
               sendEvent({ type: "chunk", text: streamedText });
             } else {
@@ -133,7 +139,8 @@ export async function POST(request: NextRequest) {
                   resolvedLanguage,
                   sanitizeOptions,
                   tone,
-                  intensity
+                  intensity,
+                  protectedTerms
                 );
                 sendEvent({ type: "chunk", text: streamedText });
               }
@@ -184,7 +191,8 @@ export async function POST(request: NextRequest) {
         resolvedLanguage,
         sanitizeOptions,
         tone,
-        intensity
+        intensity,
+        protectedTerms
       );
     } else {
       try {
@@ -210,7 +218,8 @@ export async function POST(request: NextRequest) {
           resolvedLanguage,
           sanitizeOptions,
           tone,
-          intensity
+          intensity,
+          protectedTerms
         );
       }
     }

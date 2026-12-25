@@ -23,6 +23,7 @@ interface TranslateRequestBody {
   model?: string;
   ollamaUrl?: string;
   sanitizeOptions?: SanitizeOptions;
+  protectedTerms?: string[];
   stream?: boolean;
 }
 
@@ -71,12 +72,16 @@ export async function POST(request: NextRequest) {
 
     const tone: HumanizeTone = body.tone ?? "natural";
     const sanitizeOptions: SanitizeOptions = body.sanitizeOptions ?? {};
+    const protectedTerms: string[] = Array.isArray(body.protectedTerms)
+      ? body.protectedTerms
+      : [];
     const cleanInput = sanitizeText(rawText, sanitizeOptions).cleanedText;
 
     const { systemPrompt, userPrompt } = buildTranslatePrompts(
       cleanInput,
       targetLanguage,
-      tone
+      tone,
+      protectedTerms
     );
 
     if (body.stream === true) {
