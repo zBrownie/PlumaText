@@ -1257,6 +1257,85 @@ describe("desktopVault", () => {
   });
 });
 
+describe("BugHunter TDD regressions", () => {
+  it("testProviderConnection handles non-string apiKey/model without throwing TypeError", async () => {
+    const res = await testProviderConnection({
+      provider: "openai",
+      apiKey: 12345 as unknown as string,
+      model: ["bad"] as unknown as string,
+    });
+    assert.equal(res.ok, false);
+    assert.ok(res.error);
+  });
+
+  it("extractTextFromDocxBuffer rejects out-of-bounds localHeaderOffset cleanly, decodes numeric entities, and handles self-closing <w:p/>", async () => {
+    const xml =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      "<w:document><w:body>" +
+      '<w:p w:rsidR="001"/>' +
+      "<w:p><w:r><w:t>Texto &#8212; caf&#xE9;</w:t></w:r></w:p>" +
+      "</w:body></w:document>";
+
+    const fileName = Buffer.from("word/document.xml", "utf8");
+    const compressed = deflateRawSync(Buffer.from(xml, "utf8"));
+
+    const lfh = Buffer.alloc(30 + fileName.length);
+    lfh.writeUInt32LE(0x04034b50, 0);
+    lfh.writeUInt16LE(20, 4);
+    lfh.writeUInt16LE(8, 8);
+    lfh.writeUInt32LE(compressed.length, 18);
+    lfh.writeUInt32LE(Buffer.byteLength(xml, "utf8"), 22);
+    lfh.writeUInt16LE(fileName.length, 26);
+    fileName.copy(lfh, 30);
+
+    const cdh = Buffer.alloc(46 + fileName.length);
+    cdh.writeUInt32LE(0x02014b50, 0);
+    cdh.writeUInt16LE(8, 10);
+    cdh.writeUInt32LE(compressed.length, 20);
+    cdh.writeUInt32LE(Buffer.byteLength(xml, "utf8"), 24);
+    cdh.writeUInt16LE(fileName.length, 28);
+    cdh.writeUInt32LE(0, 42);
+    fileName.copy(cdh, 46);
+
+    const cdOffset = lfh.length + compressed.length;
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(1, 8);
+    eocd.writeUInt16LE(1, 10);
+    eocd.writeUInt32LE(cdh.length, 12);
+    eocd.writeUInt32LE(cdOffset, 16);
+
+    const validZip = Buffer.concat([lfh, compressed, cdh, eocd]);
+    const validAb = validZip.buffer.slice(
+      validZip.byteOffset,
+      validZip.byteOffset + validZip.byteLength
+    );
+    const extracted = await extractTextFromDocxBuffer(validAb);
+    assert.equal(extracted, "Texto — café");
+
+    // Corrupt localHeaderOffset to point past buffer end -> must throw domain Error, not RangeError
+    const corruptCdh = Buffer.from(cdh);
+    corruptCdh.writeUInt32LE(999999, 42);
+    const corruptZip = Buffer.concat([lfh, compressed, corruptCdh, eocd]);
+    const corruptAb = corruptZip.buffer.slice(
+      corruptZip.byteOffset,
+      corruptZip.byteOffset + corruptZip.byteLength
+    );
+    await assert.rejects(
+      () => extractTextFromDocxBuffer(corruptAb),
+      (err: unknown) => err instanceof Error && !(err instanceof RangeError)
+    );
+  });
+
+  it("replaceClichePhrase replaces Spanish AI clichés when language is es", () => {
+    const input =
+      "En resumen, esto desempeña un papel crucial en el panorama actual.";
+    const res = replaceClichePhrase(input, "en resumen", "es");
+    assert.equal(res.replacedCount, 1);
+    assert.ok(!res.updatedText.includes("En resumen,"));
+  });
+});
+
 
 
 

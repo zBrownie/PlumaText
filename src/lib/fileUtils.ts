@@ -1,15 +1,23 @@
 function decodeXmlEntities(xml: string): string {
   return xml
-    .replace(/&amp;/g, "&")
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => {
+      const cp = parseInt(hex, 16);
+      return Number.isFinite(cp) && cp <= 0x10ffff ? String.fromCodePoint(cp) : _;
+    })
+    .replace(/&#(\d+);/g, (_, dec) => {
+      const cp = parseInt(dec, 10);
+      return Number.isFinite(cp) && cp <= 0x10ffff ? String.fromCodePoint(cp) : _;
+    })
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'");
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
 }
 
 function extractParagraphsFromDocumentXml(xml: string): string {
   const paragraphs: string[] = [];
-  const pRegex = /<w:p(?:\s[^>]*)?>([\s\S]*?)<\/w:p>/g;
+  const pRegex = /<w:p(?:\s[^>/]*)?>([\s\S]*?)<\/w:p>/g;
   let pMatch: RegExpExecArray | null;
 
   while ((pMatch = pRegex.exec(xml)) !== null) {
@@ -76,17 +84,24 @@ export async function extractTextFromDocxBuffer(
     const commentLen = view.getUint16(cdOffset + 32, true);
     const localHeaderOffset = view.getUint32(cdOffset + 42, true);
 
+    if (cdOffset + 46 + fileNameLen > bytes.length) break;
     const fileName = decoder.decode(
       bytes.subarray(cdOffset + 46, cdOffset + 46 + fileNameLen)
     );
 
     if (fileName === "word/document.xml") {
+      if (localHeaderOffset + 30 > bytes.length) {
+        throw new Error("Cabeçalho local de word/document.xml fora dos limites.");
+      }
       if (view.getUint32(localHeaderOffset, true) !== 0x04034b50) {
         throw new Error("Cabeçalho local de word/document.xml inválido.");
       }
       const lfhNameLen = view.getUint16(localHeaderOffset + 26, true);
       const lfhExtraLen = view.getUint16(localHeaderOffset + 28, true);
       const dataStart = localHeaderOffset + 30 + lfhNameLen + lfhExtraLen;
+      if (dataStart + compressedSize > bytes.length) {
+        throw new Error("Dados comprimidos de word/document.xml corrompidos.");
+      }
       const compressedSlice = bytes.subarray(
         dataStart,
         dataStart + compressedSize

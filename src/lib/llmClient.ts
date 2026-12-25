@@ -292,8 +292,11 @@ export interface TestConnectionResult {
 export async function testProviderConnection(
   options: TestConnectionOptions
 ): Promise<TestConnectionResult> {
-  const { provider, model, ollamaUrl } = options;
-  const apiKey = options.apiKey?.trim();
+  const { provider, ollamaUrl } = options;
+  const apiKey =
+    typeof options.apiKey === "string" ? options.apiKey.trim() : undefined;
+  const model =
+    typeof options.model === "string" ? options.model : undefined;
 
   try {
     if (provider === "openai") {
