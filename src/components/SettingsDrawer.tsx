@@ -143,8 +143,8 @@ export function SettingsDrawer({
   ).length;
 
   return (
-    <div className="border-t border-[var(--border-hairline)] bg-[var(--bg-card)]">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 space-y-5">
+    <div className="border-b border-[var(--border-hairline)] bg-[var(--bg-card)] shadow-[var(--shadow-card)]">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 space-y-5">
         {/* IA & Tradução */}
         <div className="space-y-3">
           <div className="space-y-1">
@@ -175,7 +175,7 @@ export function SettingsDrawer({
                   setUseCustomOllamaModel(false);
                   onProviderChange(e.target.value as LLMProvider);
                 }}
-                className="w-full h-9 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-3 text-xs text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                className="w-full h-10 sm:h-9 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-3 text-base sm:text-xs text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
               >
                 <option value="local">
                   Modo offline (gratuito, sem chave)
@@ -236,7 +236,7 @@ export function SettingsDrawer({
                         onModelChange(val);
                       }
                     }}
-                    className="w-full h-9 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-3 text-xs text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                    className="w-full h-10 sm:h-9 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-3 text-base sm:text-xs text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                   >
                     {ollamaModels.map((m) => (
                       <option key={m} value={m}>
@@ -260,7 +260,7 @@ export function SettingsDrawer({
                             ? "gemini-2.5-flash"
                             : "llama3.2"
                     }
-                    className="w-full h-9 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-3 text-xs text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                    className="w-full h-10 sm:h-9 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-3 text-base sm:text-xs text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                   />
                 )}
               </div>
@@ -292,7 +292,7 @@ export function SettingsDrawer({
                   onChange={(e) => onApiKeyChange(e.target.value)}
                   placeholder="Cole sua chave de API"
                   autoComplete="off"
-                  className="w-full h-9 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-3 text-xs text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  className="w-full h-10 sm:h-9 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-3 text-base sm:text-xs text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 />
                 <label className="mt-1.5 flex items-center gap-1.5 text-[11px] text-[var(--text-muted)] cursor-pointer select-none">
                   <input
@@ -326,7 +326,7 @@ export function SettingsDrawer({
                     setConnectionStatus(null);
                     onOllamaUrlChange(e.target.value);
                   }}
-                  className="w-full h-9 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-3 text-xs text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  className="w-full h-10 sm:h-9 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-3 text-base sm:text-xs text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 />
               </div>
             )}

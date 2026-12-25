@@ -57,15 +57,15 @@ export function BrandLogo({
   const iconSize = size === "sm" ? "w-7 h-7" : "w-8 h-8";
 
   return (
-    <div className="flex items-center gap-2.5 select-none">
-      <PlumaMark className={`${iconSize} shrink-0 shadow-sm`} />
+    <div className="flex items-center gap-3 select-none">
+      <PlumaMark className={`${iconSize} shrink-0 shadow-xs`} />
       <div className="flex items-baseline gap-2.5">
-        <span className="font-semibold tracking-tight text-base sm:text-[17px] text-[var(--text-primary)]">
+        <span className="font-serif font-semibold tracking-tight text-xl text-[var(--text-primary)] leading-none">
           Pluma
         </span>
         {showTagline && (
-          <span className="hidden md:inline text-xs text-[var(--text-muted)] border-l border-[var(--border-hairline)] pl-2.5">
-            Estúdio de revisão e humanização de texto
+          <span className="hidden md:inline text-[11px] font-mono uppercase tracking-wider text-[var(--text-muted)] border-l border-[var(--border-hairline)] pl-2.5">
+            Estúdio editorial
           </span>
         )}
       </div>

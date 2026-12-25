@@ -157,19 +157,16 @@ export default function HumanTxtApp() {
   const [tone, setTone] = useState<HumanizeTone>("natural");
   const [intensity, setIntensity] = useState<HumanizeIntensity>("balanced");
 
+  const [initialSettings] = useState(loadSavedSettings);
   const [provider, setProvider] = useState<LLMProvider>(
-    () => loadSavedSettings().provider
+    initialSettings.provider
   );
-  const [apiKey, setApiKey] = useState<string>(
-    () => loadSavedSettings().apiKey
-  );
+  const [apiKey, setApiKey] = useState<string>(initialSettings.apiKey);
   const [rememberApiKey, setRememberApiKey] = useState<boolean>(
-    () => loadSavedSettings().rememberApiKey
+    initialSettings.rememberApiKey
   );
-  const [model, setModel] = useState<string>(() => loadSavedSettings().model);
-  const [ollamaUrl, setOllamaUrl] = useState<string>(
-    () => loadSavedSettings().ollamaUrl
-  );
+  const [model, setModel] = useState<string>(initialSettings.model);
+  const [ollamaUrl, setOllamaUrl] = useState<string>(initialSettings.ollamaUrl);
   const [showSettings, setShowSettings] = useState<boolean>(false);
 
   const [sanitizeOptions, setSanitizeOptions] = useState<SanitizeOptions>({
@@ -206,11 +203,22 @@ export default function HumanTxtApp() {
   const [presetNameInput, setPresetNameInput] = useState<string>("");
   const [isDraggingFile, setIsDraggingFile] = useState<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const outputSectionRef = useRef<HTMLElement | null>(null);
   const [piiPrompt, setPiiPrompt] = useState<{
     action: "humanize" | "translate" | "humanizeAndTranslate";
     matches: PIIMatch[];
   } | null>(null);
   const [clipboardToast, setClipboardToast] = useState<string | null>(null);
+
+  function scrollToOutputOnMobile() {
+    if (typeof window === "undefined" || window.innerWidth >= 1024) return;
+    requestAnimationFrame(() => {
+      outputSectionRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+      });
+    });
+  }
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
@@ -363,6 +371,7 @@ export default function HumanTxtApp() {
     setOutputText("");
     setAfterAnalysis(null);
     setAfterSanitize(null);
+    scrollToOutputOnMobile();
 
     try {
       const data = await runHumanize({
@@ -398,6 +407,7 @@ export default function HumanTxtApp() {
       if (data.fallbackReason) {
         setFallbackNotice(data.fallbackReason);
       }
+      scrollToOutputOnMobile();
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Erro inesperado ao humanizar"
@@ -442,6 +452,7 @@ export default function HumanTxtApp() {
         aiAfter: cleanedAnalysis.aiProbability,
       })
     );
+    scrollToOutputOnMobile();
   }
 
   async function handleCopy() {
@@ -464,6 +475,7 @@ export default function HumanTxtApp() {
     setOutputText("");
     setAfterAnalysis(null);
     setAfterSanitize(null);
+    scrollToOutputOnMobile();
 
     try {
       const data = await runTranslate({
@@ -494,6 +506,7 @@ export default function HumanTxtApp() {
           aiAfter: data.afterAnalysis?.aiProbability ?? null,
         })
       );
+      scrollToOutputOnMobile();
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Erro inesperado ao traduzir"
@@ -524,6 +537,7 @@ export default function HumanTxtApp() {
     setOutputText("");
     setAfterAnalysis(null);
     setAfterSanitize(null);
+    scrollToOutputOnMobile();
 
     try {
       const data = await runHumanizeAndTranslate({
@@ -658,10 +672,10 @@ export default function HumanTxtApp() {
     : getProviderLabel(provider);
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="min-h-dvh flex flex-col">
       {/* Header */}
-      <header className="sticky top-0 z-20 border-b border-[var(--border-hairline)] bg-[var(--bg-page)]/90 backdrop-blur-md">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+      <header className="sticky top-0 z-20 border-b border-[var(--border-hairline)] bg-[var(--bg-page)]/92 backdrop-blur-md">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
           <BrandLogo />
 
           <div className="flex items-center gap-2">
@@ -670,15 +684,35 @@ export default function HumanTxtApp() {
               type="button"
               onClick={() => setShowHistory((v) => !v)}
               aria-expanded={showHistory}
-              className={`h-9 inline-flex items-center gap-1.5 px-3 rounded-lg text-xs font-medium border transition-[colors,transform] duration-150 active:scale-[0.98] ${
+              aria-label="Histórico recente"
+              className={`h-9 inline-flex items-center gap-1.5 px-2.5 sm:px-3 rounded-lg text-xs font-medium border transition-[colors,transform] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                 showHistory
                   ? "bg-[var(--text-primary)] text-[var(--bg-page)] border-transparent"
                   : "bg-[var(--bg-card)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)]"
               }`}
             >
-              <span>Histórico</span>
+              <svg
+                className="w-3.5 h-3.5 shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 7v5l3 2" />
+              </svg>
+              <span className="hidden sm:inline">Histórico</span>
               {isClient && history.length > 0 && (
-                <span className="px-1.5 py-0.2 rounded bg-[var(--bg-raised)] text-[var(--text-primary)] tabular-nums text-[11px]">
+                <span
+                  className={`px-1.5 py-0.2 rounded font-mono tabular-nums text-[11px] ${
+                    showHistory
+                      ? "bg-[var(--bg-page)]/20 text-[var(--bg-page)]"
+                      : "bg-[var(--bg-raised)] text-[var(--text-primary)]"
+                  }`}
+                >
                   {history.length}
                 </span>
               )}
@@ -687,7 +721,7 @@ export default function HumanTxtApp() {
               type="button"
               onClick={() => setShowSettings((v) => !v)}
               aria-expanded={showSettings}
-              className={`h-9 inline-flex items-center gap-2 px-3 rounded-lg text-xs font-medium border transition-[colors,transform] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+              className={`h-9 inline-flex items-center gap-2 px-2.5 sm:px-3 rounded-lg text-xs font-medium border transition-[colors,transform] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                 showSettings
                   ? "bg-[var(--text-primary)] text-[var(--bg-page)] border-transparent"
                   : "bg-[var(--bg-card)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)]"
@@ -701,12 +735,13 @@ export default function HumanTxtApp() {
                 strokeWidth="1.5"
                 strokeLinecap="round"
                 strokeLinejoin="round"
+                aria-hidden="true"
               >
                 <circle cx="12" cy="12" r="3" />
                 <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
               </svg>
               <span>Configurações</span>
-              <span className="hidden sm:inline opacity-70 font-normal">
+              <span className="hidden sm:inline font-mono text-[11px] opacity-75 font-normal">
                 · {activeProviderLabel}
               </span>
             </button>
@@ -728,6 +763,7 @@ export default function HumanTxtApp() {
                   strokeWidth="1.5"
                   strokeLinecap="round"
                   strokeLinejoin="round"
+                  aria-hidden="true"
                 >
                   <circle cx="12" cy="12" r="4" />
                   <path d="M12 2v2" />
@@ -748,6 +784,7 @@ export default function HumanTxtApp() {
                   strokeWidth="1.5"
                   strokeLinecap="round"
                   strokeLinejoin="round"
+                  aria-hidden="true"
                 >
                   <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
                 </svg>
@@ -755,44 +792,48 @@ export default function HumanTxtApp() {
             </button>
           </div>
         </div>
-
-        {showSettings && (
-          <SettingsDrawer
-            isDesktop={isDesktop}
-            provider={provider}
-            onProviderChange={setProvider}
-            model={model}
-            onModelChange={setModel}
-            apiKey={apiKey}
-            onApiKeyChange={setApiKey}
-            rememberApiKey={rememberApiKey}
-            onRememberApiKeyChange={setRememberApiKey}
-            ollamaUrl={ollamaUrl}
-            onOllamaUrlChange={setOllamaUrl}
-            sanitizeOptions={sanitizeOptions}
-            onSanitizeOptionsChange={setSanitizeOptions}
-            preserveMarkdown={preserveMarkdown}
-            onPreserveMarkdownChange={setPreserveMarkdown}
-          />
-        )}
       </header>
 
-      {/* Main Workspace */}
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5">
-        {/* Intro + Controls Strip */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <p className="text-xs text-[var(--text-secondary)]">
-            Cole seu texto para remover marcas invisíveis de IA ou reescrever
-            com mais naturalidade.
-          </p>
+      {showSettings && (
+        <SettingsDrawer
+          isDesktop={isDesktop}
+          provider={provider}
+          onProviderChange={setProvider}
+          model={model}
+          onModelChange={setModel}
+          apiKey={apiKey}
+          onApiKeyChange={setApiKey}
+          rememberApiKey={rememberApiKey}
+          onRememberApiKeyChange={setRememberApiKey}
+          ollamaUrl={ollamaUrl}
+          onOllamaUrlChange={setOllamaUrl}
+          sanitizeOptions={sanitizeOptions}
+          onSanitizeOptionsChange={setSanitizeOptions}
+          preserveMarkdown={preserveMarkdown}
+          onPreserveMarkdownChange={setPreserveMarkdown}
+        />
+      )}
 
-          <div className="flex flex-wrap items-center gap-2">
+      {/* Main Workspace */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-7 space-y-5">
+        {/* Editorial Studio Header & Controls Strip */}
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-1">
+          <div className="space-y-1">
+            <h1 className="font-serif text-xl sm:text-[26px] font-medium tracking-tight text-[var(--text-primary)] leading-tight">
+              Revisão editorial, limpeza de marcas e humanização
+            </h1>
+            <p className="text-xs sm:text-[13px] text-[var(--text-secondary)]">
+              Inspecione sinais invisíveis de IA, remova marcadores ocultos sem alterar palavras ou reescreva com cadência natural.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-xl p-2 sm:p-1.5 shadow-2xs">
             <select
               aria-label="Tom do texto"
               title="Define o estilo dos conectivos e expressões (funciona no modo offline e com IA)"
               value={tone}
               onChange={(e) => setTone(e.target.value as HumanizeTone)}
-              className="h-8 bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-xs text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              className="w-full min-w-0 sm:w-auto h-10 sm:h-8 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-base sm:text-xs font-medium text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             >
               <option value="natural">Tom: Natural</option>
               <option value="casual">Tom: Casual</option>
@@ -807,7 +848,7 @@ export default function HumanTxtApp() {
               onChange={(e) =>
                 setIntensity(e.target.value as HumanizeIntensity)
               }
-              className="h-8 bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-xs text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              className="w-full min-w-0 sm:w-auto h-10 sm:h-8 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-base sm:text-xs font-medium text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             >
               <option value="light">Reescrita: Leve</option>
               <option value="balanced">Reescrita: Equilibrada</option>
@@ -820,7 +861,7 @@ export default function HumanTxtApp() {
               onChange={(e) =>
                 setLanguage(e.target.value as SupportedLanguage | "auto")
               }
-              className="h-8 bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-xs text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              className="w-full min-w-0 sm:w-auto h-10 sm:h-8 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-base sm:text-xs font-medium text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             >
               <option value="auto">
                 Idioma: Auto ({liveAnalysis.language.toUpperCase()})
@@ -838,7 +879,7 @@ export default function HumanTxtApp() {
                   if (e.target.value) handleApplyPreset(e.target.value);
                   e.target.value = "";
                 }}
-                className="h-8 bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-xs text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                className="w-full min-w-0 sm:w-auto h-10 sm:h-8 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-base sm:text-xs font-medium text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
               >
                 <option value="" disabled>
                   Aplicar preset...
@@ -856,15 +897,15 @@ export default function HumanTxtApp() {
               onClick={() => setShowGlossary((v) => !v)}
               aria-expanded={showGlossary}
               title="Defina termos protegidos e salve presets de estilo"
-              className={`h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg text-xs border transition-colors ${
+              className={`col-span-2 sm:col-span-1 h-10 sm:h-8 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-lg text-xs font-medium border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                 showGlossary || protectedTerms.length > 0
-                  ? "bg-[var(--bg-raised)] border-[var(--accent)]/40 text-[var(--text-primary)]"
-                  : "bg-[var(--bg-card)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  ? "bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--text-primary)]"
+                  : "bg-[var(--bg-page)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               }`}
             >
-              <span>Termos & Presets</span>
+              <span>Termos &amp; Presets</span>
               {protectedTerms.length > 0 && (
-                <span className="px-1 rounded bg-[var(--accent)]/15 text-[var(--accent)] font-medium tabular-nums">
+                <span className="px-1 rounded bg-[var(--accent)]/15 text-[var(--accent)] font-mono font-semibold tabular-nums">
                   {protectedTerms.length}
                 </span>
               )}
@@ -873,9 +914,9 @@ export default function HumanTxtApp() {
         </div>
 
         {showHistory && (
-          <div className="bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-xl p-4 space-y-3">
+          <div className="bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-2xl p-4 sm:p-5 space-y-3 shadow-[var(--shadow-card)]">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-[var(--text-primary)]">
+              <span className="font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
                 Histórico recente (últimos 15)
               </span>
               {history.length > 0 && (
@@ -885,7 +926,7 @@ export default function HumanTxtApp() {
                     clearHistory();
                     setHistory([]);
                   }}
-                  className="text-xs text-[var(--text-muted)] hover:text-red-600 dark:hover:text-red-400 transition-colors"
+                  className="min-h-[36px] sm:min-h-0 text-xs text-[var(--text-muted)] hover:text-red-600 dark:hover:text-red-400 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded px-2 py-1"
                 >
                   Limpar histórico
                 </button>
@@ -896,7 +937,7 @@ export default function HumanTxtApp() {
                 Nenhuma execução salva ainda.
               </p>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-56 overflow-y-auto">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-56 overflow-y-auto">
                 {history.map((item) => (
                   <button
                     key={item.id}
@@ -906,10 +947,12 @@ export default function HumanTxtApp() {
                       setOutputText(item.outputText);
                       setShowHistory(false);
                     }}
-                    className="text-left p-2.5 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)] hover:bg-[var(--bg-raised)] transition-colors space-y-1"
+                    className="text-left p-3 rounded-xl bg-[var(--bg-page)] border border-[var(--border-hairline)] hover:border-[var(--accent)]/40 hover:bg-[var(--bg-raised)] transition-colors space-y-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                   >
-                    <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)] tabular-nums">
-                      <span className="uppercase font-medium">{item.mode}</span>
+                    <div className="flex items-center justify-between text-[11px] font-mono text-[var(--text-muted)] tabular-nums">
+                      <span className="uppercase font-medium text-[var(--accent)]">
+                        {item.mode}
+                      </span>
                       <span>
                         {item.aiBefore}% → {item.aiAfter ?? "—"}%
                       </span>
@@ -925,7 +968,7 @@ export default function HumanTxtApp() {
         )}
 
         {showGlossary && (
-          <div className="bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-xl p-3.5 space-y-3">
+          <div className="bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-2xl p-4 sm:p-5 space-y-3 shadow-[var(--shadow-card)]">
             <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
               <label
                 htmlFor="pluma-glossary"
@@ -939,24 +982,24 @@ export default function HumanTxtApp() {
                 value={protectedTermsInput}
                 onChange={(e) => setProtectedTermsInput(e.target.value)}
                 placeholder="Ex.: Pluma, Next.js, API, LGPD"
-                className="flex-1 h-8 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                className="flex-1 h-10 sm:h-9 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-3 text-base sm:text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
               />
             </div>
 
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-[var(--border-hairline)]">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2.5 border-t border-[var(--border-hairline)]">
               <div className="flex items-center gap-2 flex-1">
                 <input
                   type="text"
                   value={presetNameInput}
                   onChange={(e) => setPresetNameInput(e.target.value)}
                   placeholder="Nome do preset (ex: Blog Casual)"
-                  className="h-8 flex-1 sm:max-w-xs bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  className="h-10 sm:h-9 flex-1 sm:max-w-xs bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-3 text-base sm:text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 />
                 <button
                   type="button"
                   onClick={handleSavePreset}
                   disabled={!presetNameInput.trim()}
-                  className="h-8 px-3 rounded-lg text-xs font-medium bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] disabled:opacity-40 hover:opacity-90 transition-opacity"
+                  className="h-10 sm:h-9 px-3.5 rounded-lg text-xs font-medium bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] disabled:opacity-40 hover:opacity-90 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
                   Salvar preset
                 </button>
@@ -966,12 +1009,12 @@ export default function HumanTxtApp() {
                   {presets.map((p) => (
                     <span
                       key={p.id}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--bg-page)] border border-[var(--border-hairline)] text-[11px] text-[var(--text-secondary)]"
+                      className="inline-flex items-center gap-1 pl-2.5 pr-1 py-0.5 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)] text-[11px] text-[var(--text-secondary)]"
                     >
                       <button
                         type="button"
                         onClick={() => handleApplyPreset(p.id)}
-                        className="hover:text-[var(--text-primary)]"
+                        className="hover:text-[var(--text-primary)] font-medium py-1"
                       >
                         {p.name}
                       </button>
@@ -979,7 +1022,7 @@ export default function HumanTxtApp() {
                         type="button"
                         onClick={() => setPresets(deletePreset(p.id))}
                         aria-label={`Remover preset ${p.name}`}
-                        className="text-[var(--text-muted)] hover:text-red-600"
+                        className="text-[var(--text-muted)] hover:text-red-600 px-1.5 py-1 rounded"
                       >
                         ×
                       </button>
@@ -1030,24 +1073,35 @@ export default function HumanTxtApp() {
         )}
 
         {clipboardToast && (
-          <div className="bg-emerald-600/10 border border-emerald-600/20 text-emerald-700 dark:text-emerald-300 px-4 py-2.5 rounded-xl text-xs">
+          <div
+            role="status"
+            aria-live="polite"
+            className="bg-emerald-600/10 border border-emerald-600/20 text-emerald-700 dark:text-emerald-300 px-4 py-2.5 rounded-xl text-xs"
+          >
             {clipboardToast}
           </div>
         )}
 
         {errorMsg && (
-          <div className="bg-red-600/10 border border-red-600/20 text-red-700 dark:text-red-300 px-4 py-3 rounded-xl text-xs">
+          <div
+            role="alert"
+            className="bg-red-600/10 border border-red-600/20 text-red-700 dark:text-red-300 px-4 py-3 rounded-xl text-xs"
+          >
             {errorMsg}
           </div>
         )}
         {fallbackNotice && (
-          <div className="bg-amber-600/10 border border-amber-600/20 text-amber-800 dark:text-amber-300 px-4 py-3 rounded-xl text-xs">
+          <div
+            role="status"
+            aria-live="polite"
+            className="bg-amber-600/10 border border-amber-600/20 text-amber-800 dark:text-amber-300 px-4 py-3 rounded-xl text-xs"
+          >
             Aviso: {fallbackNotice}
           </div>
         )}
 
         {/* Dual Editorial Panes */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           {/* Input Pane */}
           <section
             onDragOver={(e) => {
@@ -1061,9 +1115,9 @@ export default function HumanTxtApp() {
               const file = e.dataTransfer.files?.[0];
               if (file) void handleFileImport(file);
             }}
-            className={`bg-[var(--bg-card)] border rounded-2xl p-5 flex flex-col gap-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-none transition-colors ${
+            className={`bg-[var(--bg-card)] border rounded-2xl p-4 sm:p-6 flex flex-col gap-3.5 sm:gap-4 shadow-[var(--shadow-card)] focus-within:border-[var(--border-strong)] transition-colors duration-150 ${
               isDraggingFile
-                ? "border-[var(--accent)] bg-[var(--accent)]/5"
+                ? "border-[var(--accent)] bg-[var(--accent-soft)]"
                 : "border-[var(--border-hairline)]"
             }`}
           >
@@ -1078,31 +1132,31 @@ export default function HumanTxtApp() {
                 e.target.value = "";
               }}
             />
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold text-[var(--text-primary)]">
-                  1. Seu texto
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-hairline)]">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+                  01 · Original
                 </span>
-                <div className="flex items-center gap-1 text-[11px]">
+                <div className="flex flex-wrap items-center gap-1 text-[11px]">
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     title="Importar arquivo .txt, .md ou .docx (ou arraste aqui)"
-                    className="px-1.5 py-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-colors"
+                    className="min-h-[34px] sm:min-h-0 px-2.5 py-1 sm:py-0.5 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                   >
                     Importar
                   </button>
                   <button
                     type="button"
                     onClick={() => setInputText(SAMPLE_PT)}
-                    className="px-1.5 py-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-colors"
+                    className="min-h-[34px] sm:min-h-0 px-2.5 py-1 sm:py-0.5 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                   >
                     Exemplo PT
                   </button>
                   <button
                     type="button"
                     onClick={() => setInputText(SAMPLE_EN)}
-                    className="px-1.5 py-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-colors"
+                    className="min-h-[34px] sm:min-h-0 px-2.5 py-1 sm:py-0.5 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                   >
                     Exemplo EN
                   </button>
@@ -1112,12 +1166,13 @@ export default function HumanTxtApp() {
                       onClick={() => {
                         setInputText("");
                         setOutputText("");
+                        setOutputViewMode("result");
                         setAfterAnalysis(null);
                         setAfterSanitize(null);
                         setErrorMsg(null);
                         setFallbackNotice(null);
                       }}
-                      className="px-1.5 py-0.5 rounded text-[var(--text-muted)] hover:text-red-600 dark:hover:text-red-400 transition-colors"
+                      className="min-h-[34px] sm:min-h-0 px-2.5 py-1 sm:py-0.5 rounded-md text-[var(--text-muted)] hover:text-red-600 dark:hover:text-red-400 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                     >
                       Limpar
                     </button>
@@ -1130,9 +1185,9 @@ export default function HumanTxtApp() {
                   <button
                     type="button"
                     onClick={() => setInputViewMode("edit")}
-                    className={`px-2 py-0.5 rounded-md font-medium transition-colors ${
+                    className={`min-h-[32px] sm:min-h-0 px-2.5 py-1 sm:py-0.5 rounded-md font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                       inputViewMode === "edit"
-                        ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs"
+                        ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-2xs"
                         : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     }`}
                   >
@@ -1142,15 +1197,15 @@ export default function HumanTxtApp() {
                     type="button"
                     onClick={() => setInputViewMode("xray")}
                     title="Inspeciona marcas invisíveis, homóglifos e clichês de IA diretamente no texto"
-                    className={`px-2 py-0.5 rounded-md font-medium transition-colors inline-flex items-center gap-1 ${
+                    className={`min-h-[32px] sm:min-h-0 px-2.5 py-1 sm:py-0.5 rounded-md font-medium transition-colors inline-flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                       inputViewMode === "xray"
-                        ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs"
+                        ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-2xs"
                         : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     }`}
                   >
                     <span>Raio-X</span>
                     {liveSanitize.totalMarkersFound > 0 && (
-                      <span className="px-1 rounded bg-rose-500/15 text-rose-700 dark:text-rose-300 tabular-nums">
+                      <span className="px-1 rounded bg-rose-500/15 text-rose-700 dark:text-rose-300 font-mono tabular-nums">
                         {liveSanitize.totalMarkersFound}
                       </span>
                     )}
@@ -1159,7 +1214,7 @@ export default function HumanTxtApp() {
 
                 {inputText.trim() && (
                   <span
-                    className={`text-xs font-medium px-2 py-0.5 rounded-md border tabular-nums ${getScoreTagClasses(
+                    className={`font-mono text-[11px] font-medium px-2 py-0.5 rounded-md border tabular-nums ${getScoreTagClasses(
                       liveAnalysis.aiProbability
                     )}`}
                   >
@@ -1174,24 +1229,25 @@ export default function HumanTxtApp() {
               <XRayView segments={xraySegments} />
             ) : (
               <textarea
+                aria-label="Texto original"
                 value={inputText}
                 onChange={(e) => setInputText(e.target.value)}
-                placeholder="Cole aqui o texto que você quer verificar, limpar ou humanizar..."
-                rows={11}
+                placeholder="Cole aqui o texto para verificar, limpar marcas invisíveis ou humanizar — ou arraste um arquivo .txt, .md ou .docx..."
+                rows={9}
                 maxLength={50000}
-                className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-y leading-relaxed"
+                className="w-full min-h-[210px] sm:min-h-[285px] bg-transparent text-base sm:text-[15px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-none lg:resize-y leading-[1.7]"
               />
             )}
 
-            <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-xs text-[var(--text-muted)] tabular-nums">
+            <div className="pt-3.5 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
                 <span>{liveAnalysis.metrics.wordCount} palavras</span>
-                <span>·</span>
+                <span aria-hidden="true">·</span>
                 <span
                   className={
                     liveSanitize.totalMarkersFound > 0
                       ? "text-[var(--accent)] font-medium"
-                      : "text-emerald-600 dark:text-emerald-400"
+                      : "text-emerald-700 dark:text-emerald-400"
                   }
                 >
                   {liveSanitize.totalMarkersFound}{" "}
@@ -1205,7 +1261,7 @@ export default function HumanTxtApp() {
                   onClick={handleCleanOnly}
                   disabled={!inputText.trim() || isProcessing}
                   title="Remove apenas códigos invisíveis e pontuação típica de IA, mantendo suas palavras intactas"
-                  className="flex-1 sm:flex-none h-9 px-3.5 rounded-lg text-xs font-medium bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:opacity-90 disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98]"
+                  className="flex-1 sm:flex-none h-10 sm:h-9 px-3.5 rounded-lg text-xs font-medium bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
                   Limpar marcas
                 </button>
@@ -1218,7 +1274,7 @@ export default function HumanTxtApp() {
                       ? "Limpa marcas e aplica ajustes locais de tom e intensidade para deixar o texto mais natural"
                       : `Limpa marcas e reescreve usando ${activeProviderLabel}`
                   }
-                  className="flex-1 sm:flex-none h-9 px-4 rounded-lg text-xs font-medium bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98]"
+                  className="flex-1 sm:flex-none h-10 sm:h-9 px-4 rounded-lg text-xs font-semibold bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white shadow-2xs disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
                   {isProcessing ? "Processando..." : "Humanizar texto"}
                 </button>
@@ -1227,10 +1283,13 @@ export default function HumanTxtApp() {
           </section>
 
           {/* Output Pane */}
-          <section className="bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-2xl p-5 flex flex-col gap-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-none">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-[var(--text-primary)]">
-                2. Resultado pronto
+          <section
+            ref={outputSectionRef}
+            className="bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-2xl p-4 sm:p-6 flex flex-col gap-3.5 sm:gap-4 shadow-[var(--shadow-card)] focus-within:border-[var(--border-strong)] transition-colors duration-150"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-hairline)]">
+              <span className="font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+                02 · Resultado
               </span>
               <div className="flex items-center gap-2">
                 {outputText.trim() && (
@@ -1238,9 +1297,9 @@ export default function HumanTxtApp() {
                     <button
                       type="button"
                       onClick={() => setOutputViewMode("result")}
-                      className={`px-2 py-0.5 rounded-md font-medium transition-colors ${
+                      className={`min-h-[32px] sm:min-h-0 px-2.5 py-1 sm:py-0.5 rounded-md font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                         outputViewMode === "result"
-                          ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs"
+                          ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-2xs"
                           : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                       }`}
                     >
@@ -1250,20 +1309,20 @@ export default function HumanTxtApp() {
                       type="button"
                       onClick={() => setOutputViewMode("diff")}
                       title="Compara palavras removidas e adicionadas em relação ao texto original"
-                      className={`px-2 py-0.5 rounded-md font-medium transition-colors ${
+                      className={`min-h-[32px] sm:min-h-0 px-2.5 py-1 sm:py-0.5 rounded-md font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                         outputViewMode === "diff"
-                          ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs"
+                          ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-2xs"
                           : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                       }`}
                     >
-                      Comparar (Diff)
+                      Comparar
                     </button>
                   </div>
                 )}
 
                 {afterAnalysis ? (
                   <span
-                    className={`text-xs font-medium px-2 py-0.5 rounded-md border tabular-nums ${getScoreTagClasses(
+                    className={`font-mono text-[11px] font-medium px-2 py-0.5 rounded-md border tabular-nums ${getScoreTagClasses(
                       afterAnalysis.aiProbability
                     )}`}
                   >
@@ -1271,8 +1330,8 @@ export default function HumanTxtApp() {
                     {getVerdictLabel(afterAnalysis.verdict)}
                   </span>
                 ) : (
-                  <span className="text-xs text-[var(--text-muted)]">
-                    Escolha uma ação ao lado
+                  <span className="text-[11px] text-[var(--text-muted)]">
+                    Aguardando ação
                   </span>
                 )}
               </div>
@@ -1282,38 +1341,39 @@ export default function HumanTxtApp() {
               <DiffView tokens={diffTokens} />
             ) : (
               <textarea
+                aria-label="Texto resultante"
                 value={outputText}
                 onChange={(e) => {
                   setOutputText(e.target.value);
                   setAfterAnalysis(null);
                   setAfterSanitize(null);
                 }}
-                placeholder="Seu texto limpo ou reescrito vai aparecer aqui, pronto para copiar."
-                rows={11}
-                className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-y leading-relaxed"
+                placeholder="Seu texto limpo, humanizado ou traduzido vai aparecer aqui, pronto para copiar ou baixar."
+                rows={9}
+                className="w-full min-h-[210px] sm:min-h-[285px] bg-transparent text-base sm:text-[15px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-none lg:resize-y leading-[1.7]"
               />
             )}
 
-            <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
+            <div className="pt-3.5 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
               {afterAnalysis ? (
-                <div className="flex items-center gap-2 text-xs text-[var(--text-muted)] tabular-nums">
+                <div className="flex items-center gap-2 font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
                   <span>
                     IA:{" "}
-                    <strong className="font-medium text-emerald-600 dark:text-emerald-400">
+                    <strong className="font-semibold text-emerald-700 dark:text-emerald-400">
                       {liveAnalysis.aiProbability}% →{" "}
                       {afterAnalysis.aiProbability}%
                     </strong>
                   </span>
-                  <span>·</span>
-                  <span className="text-emerald-600 dark:text-emerald-400 font-medium">
+                  <span aria-hidden="true">·</span>
+                  <span className="text-emerald-700 dark:text-emerald-400 font-medium">
                     {afterSanitize?.totalMarkersFound === 0
                       ? "0 marcas"
                       : `${afterSanitize?.totalMarkersFound ?? 0} restantes`}
                   </span>
                 </div>
               ) : (
-                <span className="text-xs text-[var(--text-muted)]">
-                  Livre de marcas ocultas
+                <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                  Saída livre de marcas ocultas
                 </span>
               )}
 
@@ -1333,7 +1393,7 @@ export default function HumanTxtApp() {
                         isTranslating ||
                         isProcessing
                       }
-                      className="h-9 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-xs text-[var(--text-primary)] disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                      className="w-full sm:w-auto min-w-0 h-10 sm:h-9 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-base sm:text-xs text-[var(--text-primary)] disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                     >
                       {TRANSLATION_LANGUAGES.map((lang) => (
                         <option key={lang.code} value={lang.code}>
@@ -1354,7 +1414,7 @@ export default function HumanTxtApp() {
                           ? "Traduz o resultado atual para o idioma selecionado"
                           : "Traduz diretamente o texto de entrada para o idioma selecionado"
                       }
-                      className="h-9 px-3.5 rounded-lg text-xs font-medium bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:opacity-90 disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98]"
+                      className="h-10 sm:h-9 px-3 rounded-lg text-xs font-medium bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                     >
                       {isTranslating && !isProcessing
                         ? "Traduzindo..."
@@ -1367,11 +1427,11 @@ export default function HumanTxtApp() {
                         !inputText.trim() || isTranslating || isProcessing
                       }
                       title="Humaniza o texto de entrada e traduz para o idioma selecionado em seguida"
-                      className="h-9 px-3.5 rounded-lg text-xs font-medium bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:opacity-90 disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98]"
+                      className="h-10 sm:h-9 px-3 rounded-lg text-xs font-medium bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                     >
                       {isTranslating && isProcessing
                         ? "Processando..."
-                        : "Humanizar e traduzir"}
+                        : "Humanizar + traduzir"}
                     </button>
                   </div>
                 ) : (
@@ -1379,7 +1439,7 @@ export default function HumanTxtApp() {
                     <button
                       type="button"
                       onClick={() => setShowSettings(true)}
-                      className="h-9 px-3 rounded-lg text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] border border-dashed border-[var(--border-hairline)] transition-colors"
+                      className="h-10 sm:h-9 px-3 rounded-lg text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] border border-dashed border-[var(--border-hairline)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                     >
                       Conectar IA para traduzir
                     </button>
@@ -1396,7 +1456,7 @@ export default function HumanTxtApp() {
                   }
                   disabled={!outputText}
                   title="Baixar resultado em arquivo"
-                  className="h-9 px-3 rounded-lg text-xs font-medium bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:opacity-90 disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98]"
+                  className="h-10 sm:h-9 px-3 rounded-lg text-xs font-medium bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
                   Baixar
                 </button>
@@ -1405,7 +1465,7 @@ export default function HumanTxtApp() {
                   type="button"
                   onClick={handleCopy}
                   disabled={!outputText}
-                  className="h-9 inline-flex items-center gap-2 px-3.5 rounded-lg text-xs font-medium bg-[var(--text-primary)] text-[var(--bg-page)] hover:opacity-90 disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98]"
+                  className="h-10 sm:h-9 inline-flex items-center gap-2 px-3.5 rounded-lg text-xs font-medium bg-[var(--text-primary)] text-[var(--bg-page)] hover:opacity-90 disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
                   {copied ? (
                     <>
@@ -1417,6 +1477,7 @@ export default function HumanTxtApp() {
                         strokeWidth="1.5"
                         strokeLinecap="round"
                         strokeLinejoin="round"
+                        aria-hidden="true"
                       >
                         <path d="M20 6 9 17l-5-5" />
                       </svg>
@@ -1432,6 +1493,7 @@ export default function HumanTxtApp() {
                         strokeWidth="1.5"
                         strokeLinecap="round"
                         strokeLinejoin="round"
+                        aria-hidden="true"
                       >
                         <rect
                           width="14"
@@ -1462,16 +1524,18 @@ export default function HumanTxtApp() {
         )}
       </main>
 
-      <footer className="border-t border-[var(--border-hairline)] bg-[var(--bg-card)]/60 mt-auto">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
+      <footer className="border-t border-[var(--border-hairline)] bg-[var(--bg-card)]/60 mt-auto pb-[env(safe-area-inset-bottom)]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
           <div className="flex items-center gap-2">
-            <span className="font-medium text-[var(--text-secondary)]">
+            <span className="font-serif font-semibold text-sm text-[var(--text-primary)]">
               Pluma
             </span>
             <span aria-hidden="true">·</span>
             <span>Detector, limpador de marcas invisíveis e humanizador</span>
           </div>
-          <span>Análise e limpeza executadas localmente no navegador</span>
+          <span className="font-mono text-[11px]">
+            Análise e limpeza executadas localmente no dispositivo
+          </span>
         </div>
       </footer>
     </div>
