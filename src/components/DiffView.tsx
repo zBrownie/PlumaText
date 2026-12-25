@@ -29,7 +29,7 @@ export function DiffView({ tokens }: DiffViewProps) {
         </span>
       </div>
 
-      <div className="min-h-[252px] max-h-[380px] overflow-y-auto text-[15px] text-[var(--text-primary)] leading-[1.7] whitespace-pre-wrap break-words pr-1">
+      <div className="min-h-[210px] sm:min-h-[252px] lg:max-h-[380px] lg:overflow-y-auto text-base sm:text-[15px] text-[var(--text-primary)] leading-[1.7] whitespace-pre-wrap break-words pr-1">
         {tokens.map((token, idx) => {
           if (token.type === "removed") {
             return (

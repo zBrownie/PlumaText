@@ -35,7 +35,7 @@ export function XRayView({ segments }: XRayViewProps) {
         </span>
       </div>
 
-      <div className="min-h-[252px] max-h-[380px] overflow-y-auto text-[15px] text-[var(--text-primary)] leading-[1.7] whitespace-pre-wrap break-words pr-1">
+      <div className="min-h-[210px] sm:min-h-[252px] lg:max-h-[380px] lg:overflow-y-auto text-base sm:text-[15px] text-[var(--text-primary)] leading-[1.7] whitespace-pre-wrap break-words pr-1">
         {segments.map((seg, idx) => {
           if (seg.type === "marker") {
             const isTypo = seg.category === "typographic-ai";

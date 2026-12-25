@@ -374,6 +374,7 @@ export default function HumanTxtApp() {
     setOutputText("");
     setAfterAnalysis(null);
     setAfterSanitize(null);
+    scrollToOutputOnMobile();
 
     try {
       const data = await runHumanize({
@@ -477,6 +478,7 @@ export default function HumanTxtApp() {
     setOutputText("");
     setAfterAnalysis(null);
     setAfterSanitize(null);
+    scrollToOutputOnMobile();
 
     try {
       const data = await runTranslate({
@@ -672,7 +674,7 @@ export default function HumanTxtApp() {
     : getProviderLabel(provider);
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="min-h-dvh flex flex-col">
       {/* Header */}
       <header className="sticky top-0 z-20 border-b border-[var(--border-hairline)] bg-[var(--bg-page)]/92 backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
@@ -833,7 +835,7 @@ export default function HumanTxtApp() {
               title="Define o estilo dos conectivos e expressões (funciona no modo offline e com IA)"
               value={tone}
               onChange={(e) => setTone(e.target.value as HumanizeTone)}
-              className="h-10 sm:h-8 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-base sm:text-xs font-medium text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              className="w-full min-w-0 sm:w-auto h-10 sm:h-8 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-base sm:text-xs font-medium text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             >
               <option value="natural">Tom: Natural</option>
               <option value="casual">Tom: Casual</option>
@@ -848,7 +850,7 @@ export default function HumanTxtApp() {
               onChange={(e) =>
                 setIntensity(e.target.value as HumanizeIntensity)
               }
-              className="h-10 sm:h-8 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-base sm:text-xs font-medium text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              className="w-full min-w-0 sm:w-auto h-10 sm:h-8 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-base sm:text-xs font-medium text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             >
               <option value="light">Reescrita: Leve</option>
               <option value="balanced">Reescrita: Equilibrada</option>
@@ -861,7 +863,7 @@ export default function HumanTxtApp() {
               onChange={(e) =>
                 setLanguage(e.target.value as SupportedLanguage | "auto")
               }
-              className="h-10 sm:h-8 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-base sm:text-xs font-medium text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              className="w-full min-w-0 sm:w-auto h-10 sm:h-8 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-base sm:text-xs font-medium text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             >
               <option value="auto">
                 Idioma: Auto ({liveAnalysis.language.toUpperCase()})
@@ -879,7 +881,7 @@ export default function HumanTxtApp() {
                   if (e.target.value) handleApplyPreset(e.target.value);
                   e.target.value = "";
                 }}
-                className="h-10 sm:h-8 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-base sm:text-xs font-medium text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                className="w-full min-w-0 sm:w-auto h-10 sm:h-8 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-base sm:text-xs font-medium text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
               >
                 <option value="" disabled>
                   Aplicar preset...
@@ -1234,7 +1236,7 @@ export default function HumanTxtApp() {
                 placeholder="Cole aqui o texto para verificar, limpar marcas invisíveis ou humanizar — ou arraste um arquivo .txt, .md ou .docx..."
                 rows={9}
                 maxLength={50000}
-                className="w-full min-h-[210px] sm:min-h-[285px] bg-transparent text-base sm:text-[15px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-y leading-[1.7]"
+                className="w-full min-h-[210px] sm:min-h-[285px] bg-transparent text-base sm:text-[15px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-none lg:resize-y leading-[1.7]"
               />
             )}
 
@@ -1349,7 +1351,7 @@ export default function HumanTxtApp() {
                 }}
                 placeholder="Seu texto limpo, humanizado ou traduzido vai aparecer aqui, pronto para copiar ou baixar."
                 rows={9}
-                className="w-full min-h-[210px] sm:min-h-[285px] bg-transparent text-base sm:text-[15px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-y leading-[1.7]"
+                className="w-full min-h-[210px] sm:min-h-[285px] bg-transparent text-base sm:text-[15px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-none lg:resize-y leading-[1.7]"
               />
             )}
 
@@ -1392,7 +1394,7 @@ export default function HumanTxtApp() {
                         isTranslating ||
                         isProcessing
                       }
-                      className="h-10 sm:h-9 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-base sm:text-xs text-[var(--text-primary)] disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                      className="w-full sm:w-auto min-w-0 h-10 sm:h-9 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-base sm:text-xs text-[var(--text-primary)] disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                     >
                       {TRANSLATION_LANGUAGES.map((lang) => (
                         <option key={lang.code} value={lang.code}>
@@ -1523,7 +1525,7 @@ export default function HumanTxtApp() {
         )}
       </main>
 
-      <footer className="border-t border-[var(--border-hairline)] bg-[var(--bg-card)]/60 mt-auto">
+      <footer className="border-t border-[var(--border-hairline)] bg-[var(--bg-card)]/60 mt-auto pb-[env(safe-area-inset-bottom)]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
           <div className="flex items-center gap-2">
             <span className="font-serif font-semibold text-sm text-[var(--text-primary)]">

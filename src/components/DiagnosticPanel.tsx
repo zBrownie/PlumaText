@@ -167,9 +167,9 @@ export function DiagnosticPanel({
                   type="button"
                   onClick={() => onApplyPatternFix(p.phrase)}
                   title={`${p.reason} · Clique para suavizar no texto`}
-                  className="group inline-flex items-center gap-2 bg-[var(--bg-page)] hover:bg-[var(--accent-soft)] border border-[var(--border-hairline)] hover:border-[var(--accent)]/50 rounded-lg px-2.5 py-1.5 text-xs transition-all duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  className="group max-w-full flex-wrap inline-flex items-center gap-2 bg-[var(--bg-page)] hover:bg-[var(--accent-soft)] border border-[var(--border-hairline)] hover:border-[var(--accent)]/50 rounded-lg px-2.5 py-1.5 text-xs transition-all duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
-                  <span className="font-medium text-[var(--text-primary)]">
+                  <span className="font-medium text-[var(--text-primary)] break-words">
                     {p.phrase}
                   </span>
                   <span className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
@@ -186,9 +186,9 @@ export function DiagnosticPanel({
                 <div
                   key={`${p.phrase}-${idx}`}
                   title={p.reason}
-                  className="inline-flex items-center gap-2 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 py-1.5 text-xs"
+                  className="max-w-full flex-wrap inline-flex items-center gap-2 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 py-1.5 text-xs"
                 >
-                  <span className="font-medium text-[var(--text-primary)]">
+                  <span className="font-medium text-[var(--text-primary)] break-words">
                     {p.phrase}
                   </span>
                   <span className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
