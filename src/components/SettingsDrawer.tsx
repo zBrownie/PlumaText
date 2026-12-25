@@ -301,7 +301,11 @@ export function SettingsDrawer({
                     onChange={(e) => onRememberApiKeyChange(e.target.checked)}
                     className="accent-[var(--accent)]"
                   />
-                  <span>Lembrar chave neste navegador (senão, apaga ao fechar a aba)</span>
+                  <span>
+                    {isDesktop
+                      ? "Salvar chave no cofre local seguro do app desktop"
+                      : "Lembrar chave neste navegador (senão, apaga ao fechar a aba)"}
+                  </span>
                 </label>
               </div>
             )}

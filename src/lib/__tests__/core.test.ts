@@ -10,6 +10,11 @@ import {
   validateTextInput,
 } from "../apiGuard";
 import {
+  deleteDesktopApiKey,
+  loadDesktopApiKey,
+  saveDesktopApiKey,
+} from "../desktopVault";
+import {
   runHumanize,
   runHumanizeAndTranslate,
   runTranslate,
@@ -1214,6 +1219,44 @@ describe("Onda 3: Spanish support, preserveMarkdown, DOCX import, history & pres
     assert.equal(loadPresets(mockStorage).length, 0);
   });
 });
+
+describe("desktopVault", () => {
+  it("no-ops safely outside Tauri runtime and invokes vault commands inside Tauri runtime", async () => {
+    assert.equal(await loadDesktopApiKey("openai"), "");
+
+    const calls: Array<{ cmd: string; args: Record<string, unknown> }> = [];
+    const originalWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = {
+      __TAURI_INTERNALS__: {
+        invoke: async (cmd: string, args: Record<string, unknown>) => {
+          calls.push({ cmd, args });
+          if (cmd === "load_api_key") return "sk-vault-123";
+          return null;
+        },
+      },
+    };
+
+    try {
+      await saveDesktopApiKey("openai", "  sk-vault-123  ");
+      const loaded = await loadDesktopApiKey("openai");
+      await deleteDesktopApiKey("openai");
+
+      assert.equal(loaded, "sk-vault-123");
+      assert.deepEqual(
+        calls.map((c) => c.cmd),
+        ["save_api_key", "load_api_key", "delete_api_key"]
+      );
+      assert.equal(calls[0].args.apiKey, "sk-vault-123");
+    } finally {
+      if (originalWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = originalWindow;
+      }
+    }
+  });
+});
+
 
 
 

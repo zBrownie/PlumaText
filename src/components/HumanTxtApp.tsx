@@ -7,6 +7,7 @@ import React, {
   useState,
   useSyncExternalStore,
 } from "react";
+import { listen } from "@tauri-apps/api/event";
 import {
   analyzeText,
   DetectionResult,
@@ -35,6 +36,13 @@ import {
   TargetTranslationLanguage,
   TRANSLATION_LANGUAGES,
 } from "@/lib/translator";
+import {
+  deleteDesktopApiKey,
+  loadDesktopApiKey,
+  sanitizeClipboardDesktop,
+  saveDesktopApiKey,
+  VaultProvider,
+} from "@/lib/desktopVault";
 import { downloadTextFile, readSupportedFile } from "@/lib/fileUtils";
 import {
   addHistoryEntry,
@@ -202,6 +210,7 @@ export default function HumanTxtApp() {
     action: "humanize" | "translate" | "humanizeAndTranslate";
     matches: PIIMatch[];
   } | null>(null);
+  const [clipboardToast, setClipboardToast] = useState<string | null>(null);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
@@ -213,18 +222,29 @@ export default function HumanTxtApp() {
   }, [theme]);
 
   useEffect(() => {
+    const desktop = isClient && isTauriRuntime();
     try {
       localStorage.setItem(
         STORAGE_KEY,
         JSON.stringify({
           provider,
           rememberApiKey,
-          ...(rememberApiKey ? { apiKey } : {}),
+          ...(rememberApiKey && !desktop ? { apiKey } : {}),
           model,
           ollamaUrl,
         })
       );
-      if (rememberApiKey) {
+      if (desktop) {
+        sessionStorage.removeItem(SESSION_API_KEY);
+        if (provider !== "local" && provider !== "ollama") {
+          const vaultProvider = provider as VaultProvider;
+          if (rememberApiKey) {
+            void saveDesktopApiKey(vaultProvider, apiKey);
+          } else {
+            void deleteDesktopApiKey(vaultProvider);
+          }
+        }
+      } else if (rememberApiKey) {
         sessionStorage.removeItem(SESSION_API_KEY);
       } else if (apiKey) {
         sessionStorage.setItem(SESSION_API_KEY, apiKey);
@@ -234,7 +254,68 @@ export default function HumanTxtApp() {
     } catch {
       // ignore storage errors
     }
-  }, [provider, apiKey, rememberApiKey, model, ollamaUrl]);
+  }, [isClient, provider, apiKey, rememberApiKey, model, ollamaUrl]);
+
+  useEffect(() => {
+    if (!isClient || !isTauriRuntime()) return;
+    if (!rememberApiKey || provider === "local" || provider === "ollama") return;
+    let cancelled = false;
+    loadDesktopApiKey(provider as VaultProvider)
+      .then((savedKey) => {
+        if (!cancelled && savedKey) {
+          setApiKey(savedKey);
+        }
+      })
+      .catch(() => {
+        // ignore vault read errors
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isClient, provider, rememberApiKey]);
+
+  useEffect(() => {
+    if (!isClient || !isTauriRuntime()) return;
+    let unlisten: (() => void) | undefined;
+
+    listen<number>("pluma://clipboard-cleaned", (event) => {
+      const count = event.payload ?? 0;
+      setClipboardToast(
+        count > 0
+          ? `Área de transferência limpa: ${count} ${
+              count === 1 ? "marca removida" : "marcas removidas"
+            }.`
+          : "Área de transferência já estava limpa."
+      );
+      setTimeout(() => setClipboardToast(null), 3000);
+    })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {
+        // ignore event listener errors outside Tauri
+      });
+
+    const onKeyDown = async (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        try {
+          const clipText = await navigator.clipboard.readText();
+          if (!clipText) return;
+          const { cleanedText } = await sanitizeClipboardDesktop(clipText);
+          await navigator.clipboard.writeText(cleanedText);
+        } catch {
+          // ignore clipboard permission errors
+        }
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      if (unlisten) unlisten();
+    };
+  }, [isClient]);
 
   const liveSanitize = useMemo(
     () => sanitizeText(inputText, sanitizeOptions),
@@ -945,6 +1026,12 @@ export default function HumanTxtApp() {
                 Cancelar
               </button>
             </div>
+          </div>
+        )}
+
+        {clipboardToast && (
+          <div className="bg-emerald-600/10 border border-emerald-600/20 text-emerald-700 dark:text-emerald-300 px-4 py-2.5 rounded-xl text-xs">
+            {clipboardToast}
           </div>
         )}
 
