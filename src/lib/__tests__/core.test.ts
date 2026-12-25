@@ -11,7 +11,11 @@ import {
 } from "../apiGuard";
 import { runHumanize, runTranslate } from "../clientEngine";
 import { buildHumanizePrompts, humanizeLocally } from "../humanizer";
-import { invokeLLM, validateOllamaUrl } from "../llmClient";
+import {
+  invokeLLM,
+  testProviderConnection,
+  validateOllamaUrl,
+} from "../llmClient";
 import { isTauriRuntime } from "../runtime";
 import { buildTranslatePrompts } from "../translator";
 
@@ -393,3 +397,92 @@ describe("invokeLLM", () => {
     }
   });
 });
+
+describe("testProviderConnection", () => {
+  it("discovers Ollama models via /api/tags and validates Ollama URL", async () => {
+    const invalidRes = await testProviderConnection({
+      provider: "ollama",
+      ollamaUrl: "https://evil.example.com",
+    });
+    assert.equal(invalidRes.ok, false);
+    assert.ok(invalidRes.error?.includes("Host do Ollama não permitido"));
+
+    const originalFetch = globalThis.fetch;
+    let capturedUrl = "";
+    globalThis.fetch = async (input) => {
+      capturedUrl = String(input);
+      return new Response(
+        JSON.stringify({
+          models: [{ name: "llama3.2:latest" }, { name: "qwen2.5:7b" }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    };
+
+    try {
+      const okRes = await testProviderConnection({
+        provider: "ollama",
+        ollamaUrl: "http://127.0.0.1:11434/",
+      });
+      assert.equal(capturedUrl, "http://127.0.0.1:11434/api/tags");
+      assert.equal(okRes.ok, true);
+      assert.deepEqual(okRes.models, ["llama3.2:latest", "qwen2.5:7b"]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("returns { ok: false, error } on missing API key or HTTP 401", async () => {
+    const missingRes = await testProviderConnection({
+      provider: "openai",
+      apiKey: "   ",
+    });
+    assert.equal(missingRes.ok, false);
+    assert.ok(missingRes.error?.includes("OpenAI"));
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () =>
+      new Response("Unauthorized", { status: 401 });
+
+    try {
+      const unauthorizedRes = await testProviderConnection({
+        provider: "openai",
+        apiKey: "sk-bad",
+      });
+      assert.equal(unauthorizedRes.ok, false);
+      assert.ok(unauthorizedRes.error?.includes("401"));
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("tests Gemini using x-goog-api-key header instead of URL query", async () => {
+    const originalFetch = globalThis.fetch;
+    let capturedUrl = "";
+    let capturedHeaders: Record<string, string> = {};
+
+    globalThis.fetch = async (input, init) => {
+      capturedUrl = String(input);
+      capturedHeaders = Object.fromEntries(
+        new Headers(init?.headers).entries()
+      );
+      return new Response(JSON.stringify({ models: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    try {
+      const res = await testProviderConnection({
+        provider: "gemini",
+        apiKey: "gem-test-key",
+      });
+      assert.equal(res.ok, true);
+      assert.ok(!capturedUrl.includes("gem-test-key"));
+      assert.equal(capturedHeaders["x-goog-api-key"], "gem-test-key");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+

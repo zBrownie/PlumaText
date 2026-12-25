@@ -13,6 +13,11 @@ import {
   LLMProvider,
 } from "./humanizer";
 import { isTauriRuntime } from "./runtime";
+import {
+  TestConnectionOptions,
+  TestConnectionResult,
+  testProviderConnection,
+} from "./llmClient";
 import { SanitizeOptions, SanitizeResult, sanitizeText } from "./sanitizer";
 import { buildTranslatePrompts, TargetTranslationLanguage } from "./translator";
 
@@ -247,4 +252,23 @@ export async function runTranslate(
     afterSanitize,
     afterAnalysis,
   };
+}
+
+export async function runTestConnection(
+  params: TestConnectionOptions
+): Promise<TestConnectionResult> {
+  if (!isTauriRuntime()) {
+    const res = await fetch("/api/test-connection", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(params),
+    });
+
+    return readJsonSafe<TestConnectionResult>(
+      res,
+      "Falha ao testar conexão com o provedor"
+    );
+  }
+
+  return testProviderConnection(params);
 }

@@ -271,3 +271,143 @@ export async function invokeLLM(options: LLMCallOptions): Promise<string> {
     model ?? "llama3.2"
   );
 }
+
+export interface TestConnectionOptions {
+  provider: Exclude<LLMProvider, "local">;
+  apiKey?: string;
+  model?: string;
+  ollamaUrl?: string;
+}
+
+export interface TestConnectionResult {
+  ok: boolean;
+  models?: string[];
+  error?: string;
+}
+
+/**
+ * Tests connectivity and credentials for an external LLM provider or local Ollama.
+ * For Ollama, also discovers installed models via `/api/tags`.
+ */
+export async function testProviderConnection(
+  options: TestConnectionOptions
+): Promise<TestConnectionResult> {
+  const { provider, model, ollamaUrl } = options;
+  const apiKey = options.apiKey?.trim();
+
+  try {
+    if (provider === "openai") {
+      if (!apiKey) {
+        return { ok: false, error: "Chave da API OpenAI não informada." };
+      }
+      const res = await fetchWithTimeout(
+        "https://api.openai.com/v1/models",
+        {
+          method: "GET",
+          headers: { Authorization: `Bearer ${apiKey}` },
+        },
+        LLM_TIMEOUT_MS,
+        "OpenAI"
+      );
+      if (!res.ok) {
+        const errText = await res.text();
+        return {
+          ok: false,
+          error: `OpenAI API error (${res.status}): ${errText.slice(0, 200)}`,
+        };
+      }
+      return { ok: true };
+    }
+
+    if (provider === "anthropic") {
+      if (!apiKey) {
+        return { ok: false, error: "Chave da API Anthropic não informada." };
+      }
+      const res = await fetchWithTimeout(
+        "https://api.anthropic.com/v1/messages",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-api-key": apiKey,
+            "anthropic-version": "2023-06-01",
+          },
+          body: JSON.stringify({
+            model: model?.trim() || "claude-3-5-haiku-latest",
+            max_tokens: 1,
+            messages: [{ role: "user", content: "ping" }],
+          }),
+        },
+        LLM_TIMEOUT_MS,
+        "Anthropic"
+      );
+      if (!res.ok) {
+        const errText = await res.text();
+        return {
+          ok: false,
+          error: `Anthropic API error (${res.status}): ${errText.slice(0, 200)}`,
+        };
+      }
+      return { ok: true };
+    }
+
+    if (provider === "gemini") {
+      if (!apiKey) {
+        return { ok: false, error: "Chave da API Gemini não informada." };
+      }
+      const res = await fetchWithTimeout(
+        "https://generativelanguage.googleapis.com/v1beta/models",
+        {
+          method: "GET",
+          headers: { "x-goog-api-key": apiKey },
+        },
+        LLM_TIMEOUT_MS,
+        "Gemini"
+      );
+      if (!res.ok) {
+        const errText = await res.text();
+        return {
+          ok: false,
+          error: `Gemini API error (${res.status}): ${errText.slice(0, 200)}`,
+        };
+      }
+      return { ok: true };
+    }
+
+    // Ollama
+    const baseUrl = validateOllamaUrl(ollamaUrl);
+    const res = await fetchWithTimeout(
+      `${baseUrl}/api/tags`,
+      { method: "GET" },
+      OLLAMA_TIMEOUT_MS,
+      "Ollama"
+    );
+    if (!res.ok) {
+      const errText = await res.text();
+      return {
+        ok: false,
+        error: `Ollama error (${res.status}): ${errText.slice(0, 200)}`,
+      };
+    }
+
+    const data = await res.json();
+    const models: string[] = Array.isArray(data?.models)
+      ? data.models
+          .map((m: { name?: unknown; model?: unknown }) =>
+            typeof m?.name === "string"
+              ? m.name
+              : typeof m?.model === "string"
+                ? m.model
+                : ""
+          )
+          .filter(Boolean)
+      : [];
+
+    return { ok: true, models };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Erro ao testar conexão.",
+    };
+  }
+}
