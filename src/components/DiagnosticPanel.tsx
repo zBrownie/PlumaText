@@ -7,6 +7,7 @@ import { MarkerCategory, SanitizeResult } from "@/lib/sanitizer";
 interface DiagnosticPanelProps {
   analysis: DetectionResult;
   sanitize: SanitizeResult;
+  onApplyPatternFix?: (phrase: string) => void;
 }
 
 const CATEGORY_LABELS: Record<MarkerCategory, string> = {
@@ -37,7 +38,11 @@ function getScoreBarColor(aiProbability: number): string {
   return "bg-emerald-600 dark:bg-emerald-500";
 }
 
-export function DiagnosticPanel({ analysis, sanitize }: DiagnosticPanelProps) {
+export function DiagnosticPanel({
+  analysis,
+  sanitize,
+  onApplyPatternFix,
+}: DiagnosticPanelProps) {
   const [showTechnical, setShowTechnical] = useState(false);
 
   return (
@@ -140,28 +145,58 @@ export function DiagnosticPanel({ analysis, sanitize }: DiagnosticPanelProps) {
       {/* Expressões que lembram IA (resumo direto) */}
       {analysis.flaggedPatterns.length > 0 && (
         <div className="space-y-2">
-          <div className="text-xs font-medium text-[var(--text-secondary)]">
-            Expressões que costumam denunciar texto de IA (
-            {analysis.flaggedPatterns.length})
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-[var(--text-secondary)]">
+              Expressões que costumam denunciar texto de IA (
+              {analysis.flaggedPatterns.length})
+            </span>
+            {onApplyPatternFix && (
+              <span className="text-[11px] text-[var(--text-muted)]">
+                Clique em um padrão para suavizar no texto
+              </span>
+            )}
           </div>
           <div className="flex flex-wrap gap-2">
-            {analysis.flaggedPatterns.map((p, idx) => (
-              <div
-                key={`${p.phrase}-${idx}`}
-                title={p.reason}
-                className="inline-flex items-center gap-2 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 py-1.5 text-xs"
-              >
-                <span className="font-medium text-[var(--text-primary)]">
-                  {p.phrase}
-                </span>
-                <span className="text-[var(--text-muted)] tabular-nums">
-                  {p.count}x
-                </span>
-                <span className="text-[11px] px-1.5 py-0.5 rounded bg-[var(--bg-raised)] text-[var(--text-secondary)]">
-                  {SEVERITY_LABELS[p.severity]}
-                </span>
-              </div>
-            ))}
+            {analysis.flaggedPatterns.map((p, idx) =>
+              onApplyPatternFix ? (
+                <button
+                  key={`${p.phrase}-${idx}`}
+                  type="button"
+                  onClick={() => onApplyPatternFix(p.phrase)}
+                  title={`${p.reason} · Clique para suavizar no texto`}
+                  className="group inline-flex items-center gap-2 bg-[var(--bg-page)] hover:bg-[var(--bg-raised)] border border-[var(--border-hairline)] hover:border-[var(--accent)]/40 rounded-lg px-2.5 py-1.5 text-xs transition-colors duration-150 active:scale-[0.98]"
+                >
+                  <span className="font-medium text-[var(--text-primary)]">
+                    {p.phrase}
+                  </span>
+                  <span className="text-[var(--text-muted)] tabular-nums">
+                    {p.count}x
+                  </span>
+                  <span className="text-[11px] px-1.5 py-0.5 rounded bg-[var(--bg-raised)] text-[var(--text-secondary)]">
+                    {SEVERITY_LABELS[p.severity]}
+                  </span>
+                  <span className="text-[11px] text-[var(--accent)] opacity-0 group-hover:opacity-100 transition-opacity">
+                    Suavizar
+                  </span>
+                </button>
+              ) : (
+                <div
+                  key={`${p.phrase}-${idx}`}
+                  title={p.reason}
+                  className="inline-flex items-center gap-2 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 py-1.5 text-xs"
+                >
+                  <span className="font-medium text-[var(--text-primary)]">
+                    {p.phrase}
+                  </span>
+                  <span className="text-[var(--text-muted)] tabular-nums">
+                    {p.count}x
+                  </span>
+                  <span className="text-[11px] px-1.5 py-0.5 rounded bg-[var(--bg-raised)] text-[var(--text-secondary)]">
+                    {SEVERITY_LABELS[p.severity]}
+                  </span>
+                </div>
+              )
+            )}
           </div>
         </div>
       )}

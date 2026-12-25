@@ -1,7 +1,11 @@
+mod vault_and_sanitizer;
+
 use reqwest::Client;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::path::PathBuf;
 use std::time::Duration;
+use tauri::{Emitter, Manager};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -265,6 +269,49 @@ async fn call_llm(request: LlmRequest) -> Result<String, String> {
   }
 }
 
+fn resolve_vault_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+  let dir = app
+    .path()
+    .app_data_dir()
+    .map_err(|e| format!("Não foi possível localizar app_data_dir: {e}"))?;
+  Ok(dir.join("pluma_keys.vault"))
+}
+
+#[tauri::command]
+fn save_api_key(
+  app: tauri::AppHandle,
+  provider: String,
+  api_key: String,
+) -> Result<(), String> {
+  let path = resolve_vault_path(&app)?;
+  vault_and_sanitizer::save_vault_key_to_path(&path, &provider, &api_key)
+}
+
+#[tauri::command]
+fn load_api_key(
+  app: tauri::AppHandle,
+  provider: String,
+) -> Result<Option<String>, String> {
+  let path = resolve_vault_path(&app)?;
+  vault_and_sanitizer::load_vault_key_from_path(&path, &provider)
+}
+
+#[tauri::command]
+fn delete_api_key(app: tauri::AppHandle, provider: String) -> Result<(), String> {
+  let path = resolve_vault_path(&app)?;
+  vault_and_sanitizer::delete_vault_key_from_path(&path, &provider)
+}
+
+#[tauri::command]
+fn sanitize_clipboard_text(
+  app: tauri::AppHandle,
+  text: String,
+) -> Result<(String, usize), String> {
+  let (cleaned, count) = vault_and_sanitizer::sanitize_invisible_marks(&text);
+  let _ = app.emit("pluma://clipboard-cleaned", count);
+  Ok((cleaned, count))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   tauri::Builder::default()
@@ -278,7 +325,13 @@ pub fn run() {
       }
       Ok(())
     })
-    .invoke_handler(tauri::generate_handler![call_llm])
+    .invoke_handler(tauri::generate_handler![
+      call_llm,
+      save_api_key,
+      load_api_key,
+      delete_api_key,
+      sanitize_clipboard_text
+    ])
     .run(tauri::generate_context!())
     .expect("error while building tauri application");
 }

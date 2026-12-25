@@ -271,3 +271,381 @@ export async function invokeLLM(options: LLMCallOptions): Promise<string> {
     model ?? "llama3.2"
   );
 }
+
+export interface TestConnectionOptions {
+  provider: Exclude<LLMProvider, "local">;
+  apiKey?: string;
+  model?: string;
+  ollamaUrl?: string;
+}
+
+export interface TestConnectionResult {
+  ok: boolean;
+  models?: string[];
+  error?: string;
+}
+
+/**
+ * Tests connectivity and credentials for an external LLM provider or local Ollama.
+ * For Ollama, also discovers installed models via `/api/tags`.
+ */
+export async function testProviderConnection(
+  options: TestConnectionOptions
+): Promise<TestConnectionResult> {
+  const { provider, model, ollamaUrl } = options;
+  const apiKey = options.apiKey?.trim();
+
+  try {
+    if (provider === "openai") {
+      if (!apiKey) {
+        return { ok: false, error: "Chave da API OpenAI não informada." };
+      }
+      const res = await fetchWithTimeout(
+        "https://api.openai.com/v1/models",
+        {
+          method: "GET",
+          headers: { Authorization: `Bearer ${apiKey}` },
+        },
+        LLM_TIMEOUT_MS,
+        "OpenAI"
+      );
+      if (!res.ok) {
+        const errText = await res.text();
+        return {
+          ok: false,
+          error: `OpenAI API error (${res.status}): ${errText.slice(0, 200)}`,
+        };
+      }
+      return { ok: true };
+    }
+
+    if (provider === "anthropic") {
+      if (!apiKey) {
+        return { ok: false, error: "Chave da API Anthropic não informada." };
+      }
+      const res = await fetchWithTimeout(
+        "https://api.anthropic.com/v1/messages",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-api-key": apiKey,
+            "anthropic-version": "2023-06-01",
+          },
+          body: JSON.stringify({
+            model: model?.trim() || "claude-3-5-haiku-latest",
+            max_tokens: 1,
+            messages: [{ role: "user", content: "ping" }],
+          }),
+        },
+        LLM_TIMEOUT_MS,
+        "Anthropic"
+      );
+      if (!res.ok) {
+        const errText = await res.text();
+        return {
+          ok: false,
+          error: `Anthropic API error (${res.status}): ${errText.slice(0, 200)}`,
+        };
+      }
+      return { ok: true };
+    }
+
+    if (provider === "gemini") {
+      if (!apiKey) {
+        return { ok: false, error: "Chave da API Gemini não informada." };
+      }
+      const res = await fetchWithTimeout(
+        "https://generativelanguage.googleapis.com/v1beta/models",
+        {
+          method: "GET",
+          headers: { "x-goog-api-key": apiKey },
+        },
+        LLM_TIMEOUT_MS,
+        "Gemini"
+      );
+      if (!res.ok) {
+        const errText = await res.text();
+        return {
+          ok: false,
+          error: `Gemini API error (${res.status}): ${errText.slice(0, 200)}`,
+        };
+      }
+      return { ok: true };
+    }
+
+    // Ollama
+    const baseUrl = validateOllamaUrl(ollamaUrl);
+    const res = await fetchWithTimeout(
+      `${baseUrl}/api/tags`,
+      { method: "GET" },
+      OLLAMA_TIMEOUT_MS,
+      "Ollama"
+    );
+    if (!res.ok) {
+      const errText = await res.text();
+      return {
+        ok: false,
+        error: `Ollama error (${res.status}): ${errText.slice(0, 200)}`,
+      };
+    }
+
+    const data = await res.json();
+    const models: string[] = Array.isArray(data?.models)
+      ? data.models
+          .map((m: { name?: unknown; model?: unknown }) =>
+            typeof m?.name === "string"
+              ? m.name
+              : typeof m?.model === "string"
+                ? m.model
+                : ""
+          )
+          .filter(Boolean)
+      : [];
+
+    return { ok: true, models };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Erro ao testar conexão.",
+    };
+  }
+}
+
+async function readStreamLines(
+  res: Response,
+  onLine: (line: string) => void
+): Promise<void> {
+  if (!res.body) return;
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const rawLine of lines) {
+        const line = rawLine.replace(/\r$/, "");
+        if (line) onLine(line);
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      for (const rawLine of buffer.split("\n")) {
+        const line = rawLine.replace(/\r$/, "");
+        if (line) onLine(line);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function handleSSELine(line: string, onData: (payload: string) => void): void {
+  if (!line.startsWith("data:")) return;
+  const payload = line.slice(5).trimStart();
+  if (!payload || payload === "[DONE]") return;
+  onData(payload);
+}
+
+/**
+ * Streams a prompt to the configured LLM provider, invoking `onChunk` with each
+ * incremental text delta and returning the full accumulated response.
+ */
+export async function invokeLLMStream(
+  options: LLMCallOptions,
+  onChunk: (delta: string) => void
+): Promise<string> {
+  const { provider, systemPrompt, userPrompt, apiKey, model, ollamaUrl } =
+    options;
+
+  let accumulated = "";
+  const emit = (delta: unknown) => {
+    if (typeof delta === "string" && delta.length > 0) {
+      accumulated += delta;
+      onChunk(delta);
+    }
+  };
+
+  if (provider === "openai") {
+    if (!apiKey) throw new Error("Chave da API OpenAI não informada.");
+    const res = await fetchWithTimeout(
+      "https://api.openai.com/v1/chat/completions",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model: model || "gpt-4o-mini",
+          temperature: 0.85,
+          stream: true,
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt },
+          ],
+        }),
+      },
+      LLM_TIMEOUT_MS,
+      "OpenAI"
+    );
+
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(
+        `OpenAI API error (${res.status}): ${errText.slice(0, 200)}`
+      );
+    }
+
+    await readStreamLines(res, (line) => {
+      handleSSELine(line, (payload) => {
+        try {
+          const parsed = JSON.parse(payload);
+          emit(parsed?.choices?.[0]?.delta?.content);
+        } catch {
+          // ignore malformed SSE chunk
+        }
+      });
+    });
+
+    return accumulated.trim();
+  }
+
+  if (provider === "anthropic") {
+    if (!apiKey) throw new Error("Chave da API Anthropic não informada.");
+    const res = await fetchWithTimeout(
+      "https://api.anthropic.com/v1/messages",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": apiKey,
+          "anthropic-version": "2023-06-01",
+        },
+        body: JSON.stringify({
+          model: model || "claude-3-5-haiku-latest",
+          max_tokens: 4096,
+          temperature: 0.85,
+          stream: true,
+          system: systemPrompt,
+          messages: [{ role: "user", content: userPrompt }],
+        }),
+      },
+      LLM_TIMEOUT_MS,
+      "Anthropic"
+    );
+
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(
+        `Anthropic API error (${res.status}): ${errText.slice(0, 200)}`
+      );
+    }
+
+    await readStreamLines(res, (line) => {
+      handleSSELine(line, (payload) => {
+        try {
+          const parsed = JSON.parse(payload);
+          if (
+            parsed?.type === "content_block_delta" &&
+            parsed?.delta?.type === "text_delta"
+          ) {
+            emit(parsed.delta.text);
+          }
+        } catch {
+          // ignore malformed SSE chunk
+        }
+      });
+    });
+
+    return accumulated.trim();
+  }
+
+  if (provider === "gemini") {
+    if (!apiKey) throw new Error("Chave da API Gemini não informada.");
+    const targetModel = model || "gemini-2.5-flash";
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      targetModel
+    )}:streamGenerateContent?alt=sse`;
+
+    const res = await fetchWithTimeout(
+      url,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey,
+        },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+          generationConfig: { temperature: 0.85 },
+        }),
+      },
+      LLM_TIMEOUT_MS,
+      "Gemini"
+    );
+
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(
+        `Gemini API error (${res.status}): ${errText.slice(0, 200)}`
+      );
+    }
+
+    await readStreamLines(res, (line) => {
+      handleSSELine(line, (payload) => {
+        try {
+          const parsed = JSON.parse(payload);
+          emit(parsed?.candidates?.[0]?.content?.parts?.[0]?.text);
+        } catch {
+          // ignore malformed SSE chunk
+        }
+      });
+    });
+
+    return accumulated.trim();
+  }
+
+  // Ollama NDJSON streaming
+  const baseUrl = validateOllamaUrl(ollamaUrl);
+  const res = await fetchWithTimeout(
+    `${baseUrl}/api/chat`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: model || "llama3.2",
+        stream: true,
+        options: { temperature: 0.85 },
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: userPrompt },
+        ],
+      }),
+    },
+    OLLAMA_TIMEOUT_MS,
+    "Ollama"
+  );
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Ollama error (${res.status}): ${errText.slice(0, 200)}`);
+  }
+
+  await readStreamLines(res, (line) => {
+    try {
+      const parsed = JSON.parse(line);
+      emit(parsed?.message?.content);
+    } catch {
+      // ignore malformed NDJSON line
+    }
+  });
+
+  return accumulated.trim();
+}

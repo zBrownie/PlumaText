@@ -3,9 +3,11 @@
 import React, {
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
+import { listen } from "@tauri-apps/api/event";
 import {
   analyzeText,
   DetectionResult,
@@ -16,8 +18,14 @@ import {
   HumanizeIntensity,
   HumanizeTone,
   LLMProvider,
+  replaceClichePhrase,
 } from "@/lib/humanizer";
-import { runHumanize, runTranslate } from "@/lib/clientEngine";
+import { detectPII, maskPII, PIIMatch } from "@/lib/piiDetector";
+import {
+  runHumanize,
+  runHumanizeAndTranslate,
+  runTranslate,
+} from "@/lib/clientEngine";
 import { isTauriRuntime } from "@/lib/runtime";
 import {
   SanitizeOptions,
@@ -28,13 +36,34 @@ import {
   TargetTranslationLanguage,
   TRANSLATION_LANGUAGES,
 } from "@/lib/translator";
+import {
+  deleteDesktopApiKey,
+  loadDesktopApiKey,
+  sanitizeClipboardDesktop,
+  saveDesktopApiKey,
+  VaultProvider,
+} from "@/lib/desktopVault";
+import { downloadTextFile, readSupportedFile } from "@/lib/fileUtils";
+import {
+  addHistoryEntry,
+  clearHistory,
+  deletePreset,
+  HistoryEntry,
+  loadHistory,
+  loadPresets,
+  savePreset,
+  StylePreset,
+} from "@/lib/historyPresets";
+import { buildXRaySegments, computeWordDiff } from "@/lib/textDiff";
 import { BrandLogo } from "@/components/BrandLogo";
 import { DiagnosticPanel } from "@/components/DiagnosticPanel";
+import { DiffView } from "@/components/DiffView";
 import { PwaInstallButton } from "@/components/PwaSupport";
 import {
   getProviderLabel,
   SettingsDrawer,
 } from "@/components/SettingsDrawer";
+import { XRayView } from "@/components/XRayView";
 
 const SAMPLE_PT =
   "No cenário atual\u200B, a inteligência artificial\u202Fdesempenha um papel crucial na transformação digital\u2014especialmente na produção de conteúdo.\u200C Vale ressaltar que\u202Fferramentas modernas permitem otimizar fluxos de trabalho; além disso, oferecem uma ampla gama de possibilidades. Em suma, não apenas aceleram a entrega, mas também elevam o padrão de qualidade\u2014tornando-se indispensáveis.";
@@ -164,6 +193,24 @@ export default function HumanTxtApp() {
   const [afterSanitize, setAfterSanitize] = useState<SanitizeResult | null>(
     null
   );
+  const [inputViewMode, setInputViewMode] = useState<"edit" | "xray">("edit");
+  const [outputViewMode, setOutputViewMode] = useState<"result" | "diff">(
+    "result"
+  );
+  const [showGlossary, setShowGlossary] = useState<boolean>(false);
+  const [protectedTermsInput, setProtectedTermsInput] = useState<string>("");
+  const [preserveMarkdown, setPreserveMarkdown] = useState<boolean>(true);
+  const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory());
+  const [showHistory, setShowHistory] = useState<boolean>(false);
+  const [presets, setPresets] = useState<StylePreset[]>(() => loadPresets());
+  const [presetNameInput, setPresetNameInput] = useState<string>("");
+  const [isDraggingFile, setIsDraggingFile] = useState<boolean>(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [piiPrompt, setPiiPrompt] = useState<{
+    action: "humanize" | "translate" | "humanizeAndTranslate";
+    matches: PIIMatch[];
+  } | null>(null);
+  const [clipboardToast, setClipboardToast] = useState<string | null>(null);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
@@ -175,18 +222,29 @@ export default function HumanTxtApp() {
   }, [theme]);
 
   useEffect(() => {
+    const desktop = isClient && isTauriRuntime();
     try {
       localStorage.setItem(
         STORAGE_KEY,
         JSON.stringify({
           provider,
           rememberApiKey,
-          ...(rememberApiKey ? { apiKey } : {}),
+          ...(rememberApiKey && !desktop ? { apiKey } : {}),
           model,
           ollamaUrl,
         })
       );
-      if (rememberApiKey) {
+      if (desktop) {
+        sessionStorage.removeItem(SESSION_API_KEY);
+        if (provider !== "local" && provider !== "ollama") {
+          const vaultProvider = provider as VaultProvider;
+          if (rememberApiKey) {
+            void saveDesktopApiKey(vaultProvider, apiKey);
+          } else {
+            void deleteDesktopApiKey(vaultProvider);
+          }
+        }
+      } else if (rememberApiKey) {
         sessionStorage.removeItem(SESSION_API_KEY);
       } else if (apiKey) {
         sessionStorage.setItem(SESSION_API_KEY, apiKey);
@@ -196,7 +254,68 @@ export default function HumanTxtApp() {
     } catch {
       // ignore storage errors
     }
-  }, [provider, apiKey, rememberApiKey, model, ollamaUrl]);
+  }, [isClient, provider, apiKey, rememberApiKey, model, ollamaUrl]);
+
+  useEffect(() => {
+    if (!isClient || !isTauriRuntime()) return;
+    if (!rememberApiKey || provider === "local" || provider === "ollama") return;
+    let cancelled = false;
+    loadDesktopApiKey(provider as VaultProvider)
+      .then((savedKey) => {
+        if (!cancelled && savedKey) {
+          setApiKey(savedKey);
+        }
+      })
+      .catch(() => {
+        // ignore vault read errors
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isClient, provider, rememberApiKey]);
+
+  useEffect(() => {
+    if (!isClient || !isTauriRuntime()) return;
+    let unlisten: (() => void) | undefined;
+
+    listen<number>("pluma://clipboard-cleaned", (event) => {
+      const count = event.payload ?? 0;
+      setClipboardToast(
+        count > 0
+          ? `Área de transferência limpa: ${count} ${
+              count === 1 ? "marca removida" : "marcas removidas"
+            }.`
+          : "Área de transferência já estava limpa."
+      );
+      setTimeout(() => setClipboardToast(null), 3000);
+    })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {
+        // ignore event listener errors outside Tauri
+      });
+
+    const onKeyDown = async (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        try {
+          const clipText = await navigator.clipboard.readText();
+          if (!clipText) return;
+          const { cleanedText } = await sanitizeClipboardDesktop(clipText);
+          await navigator.clipboard.writeText(cleanedText);
+        } catch {
+          // ignore clipboard permission errors
+        }
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      if (unlisten) unlisten();
+    };
+  }, [isClient]);
 
   const liveSanitize = useMemo(
     () => sanitizeText(inputText, sanitizeOptions),
@@ -208,15 +327,46 @@ export default function HumanTxtApp() {
     [inputText, language]
   );
 
-  async function handleHumanize() {
-    if (!inputText.trim()) return;
+  const xraySegments = useMemo(
+    () =>
+      inputViewMode === "xray"
+        ? buildXRaySegments(
+            inputText,
+            sanitizeOptions,
+            liveAnalysis.flaggedPatterns
+          )
+        : [],
+    [inputViewMode, inputText, sanitizeOptions, liveAnalysis.flaggedPatterns]
+  );
+
+  const diffTokens = useMemo(
+    () =>
+      outputViewMode === "diff" && outputText
+        ? computeWordDiff(inputText, outputText)
+        : [],
+    [outputViewMode, inputText, outputText]
+  );
+
+  const protectedTerms = useMemo(
+    () =>
+      protectedTermsInput
+        .split(/[,;\n]+/)
+        .map((t) => t.trim())
+        .filter(Boolean),
+    [protectedTermsInput]
+  );
+
+  async function executeHumanize(textToSend: string) {
     setIsProcessing(true);
     setErrorMsg(null);
     setFallbackNotice(null);
+    setOutputText("");
+    setAfterAnalysis(null);
+    setAfterSanitize(null);
 
     try {
       const data = await runHumanize({
-        text: inputText,
+        text: textToSend,
         language,
         tone,
         intensity,
@@ -225,11 +375,26 @@ export default function HumanTxtApp() {
         model: model.trim() || undefined,
         ollamaUrl: ollamaUrl.trim() || undefined,
         sanitizeOptions,
+        protectedTerms,
+        preserveMarkdown,
+        onChunk: (chunk) => setOutputText((prev) => prev + chunk),
       });
 
       setOutputText(data.humanizedText);
       setAfterAnalysis(data.afterAnalysis);
       setAfterSanitize(data.afterSanitize);
+      setHistory(
+        addHistoryEntry({
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          timestamp: Date.now(),
+          inputPreview: textToSend.trim().slice(0, 80),
+          inputText: textToSend,
+          outputText: data.humanizedText,
+          mode: "humanize",
+          aiBefore: data.beforeAnalysis.aiProbability,
+          aiAfter: data.afterAnalysis.aiProbability,
+        })
+      );
       if (data.fallbackReason) {
         setFallbackNotice(data.fallbackReason);
       }
@@ -242,14 +407,40 @@ export default function HumanTxtApp() {
     }
   }
 
+  async function handleHumanize() {
+    if (!inputText.trim()) return;
+    if (provider !== "local" && provider !== "ollama") {
+      const matches = detectPII(inputText);
+      if (matches.length > 0) {
+        setPiiPrompt({ action: "humanize", matches });
+        return;
+      }
+    }
+    await executeHumanize(inputText);
+  }
+
   function handleCleanOnly() {
     setErrorMsg(null);
     setFallbackNotice(null);
     const cleaned = liveSanitize.cleanedText;
     setOutputText(cleaned);
     setAfterSanitize(sanitizeText(cleaned, sanitizeOptions));
-    setAfterAnalysis(
-      analyzeText(cleaned, language === "auto" ? undefined : language)
+    const cleanedAnalysis = analyzeText(
+      cleaned,
+      language === "auto" ? undefined : language
+    );
+    setAfterAnalysis(cleanedAnalysis);
+    setHistory(
+      addHistoryEntry({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        timestamp: Date.now(),
+        inputPreview: inputText.trim().slice(0, 80),
+        inputText,
+        outputText: cleaned,
+        mode: "clean",
+        aiBefore: liveAnalysis.aiProbability,
+        aiAfter: cleanedAnalysis.aiProbability,
+      })
     );
   }
 
@@ -266,15 +457,17 @@ export default function HumanTxtApp() {
     }
   }
 
-  async function handleTranslate() {
-    if (!outputText.trim() || provider === "local") return;
+  async function executeTranslate(sourceText: string) {
     setIsTranslating(true);
     setErrorMsg(null);
     setFallbackNotice(null);
+    setOutputText("");
+    setAfterAnalysis(null);
+    setAfterSanitize(null);
 
     try {
       const data = await runTranslate({
-        text: outputText,
+        text: sourceText,
         targetLanguage: targetLang,
         tone,
         provider,
@@ -282,11 +475,25 @@ export default function HumanTxtApp() {
         model: model.trim() || undefined,
         ollamaUrl: ollamaUrl.trim() || undefined,
         sanitizeOptions,
+        protectedTerms,
+        onChunk: (chunk) => setOutputText((prev) => prev + chunk),
       });
 
       setOutputText(data.translatedText);
       setAfterSanitize(data.afterSanitize);
       setAfterAnalysis(data.afterAnalysis);
+      setHistory(
+        addHistoryEntry({
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          timestamp: Date.now(),
+          inputPreview: sourceText.trim().slice(0, 80),
+          inputText: sourceText,
+          outputText: data.translatedText,
+          mode: "translate",
+          aiBefore: liveAnalysis.aiProbability,
+          aiAfter: data.afterAnalysis?.aiProbability ?? null,
+        })
+      );
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Erro inesperado ao traduzir"
@@ -294,6 +501,155 @@ export default function HumanTxtApp() {
     } finally {
       setIsTranslating(false);
     }
+  }
+
+  async function handleTranslate() {
+    const sourceText = outputText.trim() ? outputText : inputText;
+    if (!sourceText.trim() || provider === "local") return;
+    if (provider !== "ollama") {
+      const matches = detectPII(sourceText);
+      if (matches.length > 0) {
+        setPiiPrompt({ action: "translate", matches });
+        return;
+      }
+    }
+    await executeTranslate(sourceText);
+  }
+
+  async function executeHumanizeAndTranslate(textToSend: string) {
+    setIsProcessing(true);
+    setIsTranslating(true);
+    setErrorMsg(null);
+    setFallbackNotice(null);
+    setOutputText("");
+    setAfterAnalysis(null);
+    setAfterSanitize(null);
+
+    try {
+      const data = await runHumanizeAndTranslate({
+        text: textToSend,
+        language,
+        tone,
+        intensity,
+        provider,
+        apiKey: apiKey.trim() || undefined,
+        model: model.trim() || undefined,
+        ollamaUrl: ollamaUrl.trim() || undefined,
+        sanitizeOptions,
+        protectedTerms,
+        preserveMarkdown,
+        targetLanguage: targetLang,
+        onChunk: (chunk) => setOutputText((prev) => prev + chunk),
+      });
+
+      setOutputText(data.translatedText);
+      setAfterSanitize(data.afterSanitize);
+      setAfterAnalysis(data.afterAnalysis);
+      setHistory(
+        addHistoryEntry({
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          timestamp: Date.now(),
+          inputPreview: textToSend.trim().slice(0, 80),
+          inputText: textToSend,
+          outputText: data.translatedText,
+          mode: "humanizeAndTranslate",
+          aiBefore: data.beforeAnalysis.aiProbability,
+          aiAfter: data.afterAnalysis?.aiProbability ?? null,
+        })
+      );
+      if (data.fallbackReason) {
+        setFallbackNotice(data.fallbackReason);
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : "Erro inesperado ao humanizar e traduzir"
+      );
+    } finally {
+      setIsProcessing(false);
+      setIsTranslating(false);
+    }
+  }
+
+  async function handleHumanizeAndTranslate() {
+    if (!inputText.trim() || provider === "local") return;
+    if (provider !== "ollama") {
+      const matches = detectPII(inputText);
+      if (matches.length > 0) {
+        setPiiPrompt({ action: "humanizeAndTranslate", matches });
+        return;
+      }
+    }
+    await executeHumanizeAndTranslate(inputText);
+  }
+
+  async function handlePiiConfirm(maskBeforeSending: boolean) {
+    if (!piiPrompt) return;
+    const { action } = piiPrompt;
+    setPiiPrompt(null);
+
+    const rawSource =
+      action === "translate" && outputText.trim() ? outputText : inputText;
+    const finalSource = maskBeforeSending
+      ? maskPII(rawSource).maskedText
+      : rawSource;
+
+    if (action === "humanize") {
+      await executeHumanize(finalSource);
+    } else if (action === "translate") {
+      await executeTranslate(finalSource);
+    } else {
+      await executeHumanizeAndTranslate(finalSource);
+    }
+  }
+
+  function handleApplyPatternFix(phrase: string) {
+    const { updatedText, replacedCount } = replaceClichePhrase(
+      inputText,
+      phrase,
+      liveAnalysis.language
+    );
+    if (replacedCount > 0) {
+      setInputText(updatedText);
+    }
+  }
+
+  async function handleFileImport(file: File) {
+    setErrorMsg(null);
+    try {
+      const content = await readSupportedFile(file);
+      setInputText(content);
+      setOutputText("");
+      setAfterAnalysis(null);
+      setAfterSanitize(null);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Erro ao importar arquivo."
+      );
+    }
+  }
+
+  function handleSavePreset() {
+    const name = presetNameInput.trim();
+    if (!name) return;
+    const next = savePreset({
+      id: `${Date.now()}`,
+      name,
+      tone,
+      intensity,
+      protectedTerms,
+    });
+    setPresets(next);
+    setPresetNameInput("");
+  }
+
+  function handleApplyPreset(presetId: string) {
+    const found = presets.find((p) => p.id === presetId);
+    if (!found) return;
+    setTone(found.tone);
+    setIntensity(found.intensity);
+    setProtectedTermsInput(found.protectedTerms.join(", "));
   }
 
   const isDesktop = isClient && isTauriRuntime();
@@ -310,6 +666,23 @@ export default function HumanTxtApp() {
 
           <div className="flex items-center gap-2">
             <PwaInstallButton />
+            <button
+              type="button"
+              onClick={() => setShowHistory((v) => !v)}
+              aria-expanded={showHistory}
+              className={`h-9 inline-flex items-center gap-1.5 px-3 rounded-lg text-xs font-medium border transition-[colors,transform] duration-150 active:scale-[0.98] ${
+                showHistory
+                  ? "bg-[var(--text-primary)] text-[var(--bg-page)] border-transparent"
+                  : "bg-[var(--bg-card)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)]"
+              }`}
+            >
+              <span>Histórico</span>
+              {isClient && history.length > 0 && (
+                <span className="px-1.5 py-0.2 rounded bg-[var(--bg-raised)] text-[var(--text-primary)] tabular-nums text-[11px]">
+                  {history.length}
+                </span>
+              )}
+            </button>
             <button
               type="button"
               onClick={() => setShowSettings((v) => !v)}
@@ -398,6 +771,8 @@ export default function HumanTxtApp() {
             onOllamaUrlChange={setOllamaUrl}
             sanitizeOptions={sanitizeOptions}
             onSanitizeOptionsChange={setSanitizeOptions}
+            preserveMarkdown={preserveMarkdown}
+            onPreserveMarkdownChange={setPreserveMarkdown}
           />
         )}
       </header>
@@ -414,6 +789,7 @@ export default function HumanTxtApp() {
           <div className="flex flex-wrap items-center gap-2">
             <select
               aria-label="Tom do texto"
+              title="Define o estilo dos conectivos e expressões (funciona no modo offline e com IA)"
               value={tone}
               onChange={(e) => setTone(e.target.value as HumanizeTone)}
               className="h-8 bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-xs text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
@@ -426,6 +802,7 @@ export default function HumanTxtApp() {
 
             <select
               aria-label="Nível de reescrita"
+              title="Leve: limpa marcas e introduções; Equilibrada: adapta clichês ao tom; Profunda: também divide frases longas (funciona no modo offline e com IA)"
               value={intensity}
               onChange={(e) =>
                 setIntensity(e.target.value as HumanizeIntensity)
@@ -450,9 +827,213 @@ export default function HumanTxtApp() {
               </option>
               <option value="pt">Português</option>
               <option value="en">Inglês</option>
+              <option value="es">Espanhol</option>
             </select>
+
+            {presets.length > 0 && (
+              <select
+                aria-label="Presets de estilo"
+                defaultValue=""
+                onChange={(e) => {
+                  if (e.target.value) handleApplyPreset(e.target.value);
+                  e.target.value = "";
+                }}
+                className="h-8 bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-xs text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              >
+                <option value="" disabled>
+                  Aplicar preset...
+                </option>
+                {presets.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowGlossary((v) => !v)}
+              aria-expanded={showGlossary}
+              title="Defina termos protegidos e salve presets de estilo"
+              className={`h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg text-xs border transition-colors ${
+                showGlossary || protectedTerms.length > 0
+                  ? "bg-[var(--bg-raised)] border-[var(--accent)]/40 text-[var(--text-primary)]"
+                  : "bg-[var(--bg-card)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <span>Termos & Presets</span>
+              {protectedTerms.length > 0 && (
+                <span className="px-1 rounded bg-[var(--accent)]/15 text-[var(--accent)] font-medium tabular-nums">
+                  {protectedTerms.length}
+                </span>
+              )}
+            </button>
           </div>
         </div>
+
+        {showHistory && (
+          <div className="bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-xl p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[var(--text-primary)]">
+                Histórico recente (últimos 15)
+              </span>
+              {history.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearHistory();
+                    setHistory([]);
+                  }}
+                  className="text-xs text-[var(--text-muted)] hover:text-red-600 dark:hover:text-red-400 transition-colors"
+                >
+                  Limpar histórico
+                </button>
+              )}
+            </div>
+            {history.length === 0 ? (
+              <p className="text-xs text-[var(--text-muted)]">
+                Nenhuma execução salva ainda.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-56 overflow-y-auto">
+                {history.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setInputText(item.inputText);
+                      setOutputText(item.outputText);
+                      setShowHistory(false);
+                    }}
+                    className="text-left p-2.5 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)] hover:bg-[var(--bg-raised)] transition-colors space-y-1"
+                  >
+                    <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)] tabular-nums">
+                      <span className="uppercase font-medium">{item.mode}</span>
+                      <span>
+                        {item.aiBefore}% → {item.aiAfter ?? "—"}%
+                      </span>
+                    </div>
+                    <p className="text-xs text-[var(--text-primary)] truncate">
+                      {item.inputPreview || "(vazio)"}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {showGlossary && (
+          <div className="bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-xl p-3.5 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+              <label
+                htmlFor="pluma-glossary"
+                className="text-xs font-medium text-[var(--text-secondary)] shrink-0"
+              >
+                Termos protegidos (vírgula):
+              </label>
+              <input
+                id="pluma-glossary"
+                type="text"
+                value={protectedTermsInput}
+                onChange={(e) => setProtectedTermsInput(e.target.value)}
+                placeholder="Ex.: Pluma, Next.js, API, LGPD"
+                className="flex-1 h-8 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              />
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-[var(--border-hairline)]">
+              <div className="flex items-center gap-2 flex-1">
+                <input
+                  type="text"
+                  value={presetNameInput}
+                  onChange={(e) => setPresetNameInput(e.target.value)}
+                  placeholder="Nome do preset (ex: Blog Casual)"
+                  className="h-8 flex-1 sm:max-w-xs bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                />
+                <button
+                  type="button"
+                  onClick={handleSavePreset}
+                  disabled={!presetNameInput.trim()}
+                  className="h-8 px-3 rounded-lg text-xs font-medium bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] disabled:opacity-40 hover:opacity-90 transition-opacity"
+                >
+                  Salvar preset
+                </button>
+              </div>
+              {presets.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {presets.map((p) => (
+                    <span
+                      key={p.id}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--bg-page)] border border-[var(--border-hairline)] text-[11px] text-[var(--text-secondary)]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleApplyPreset(p.id)}
+                        className="hover:text-[var(--text-primary)]"
+                      >
+                        {p.name}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPresets(deletePreset(p.id))}
+                        aria-label={`Remover preset ${p.name}`}
+                        className="text-[var(--text-muted)] hover:text-red-600"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {piiPrompt && (
+          <div className="bg-amber-600/10 border border-amber-600/25 text-amber-900 dark:text-amber-200 px-4 py-3 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+            <div>
+              <strong className="font-semibold">
+                Detectamos possíveis dados sensíveis
+              </strong>{" "}
+              (
+              {Array.from(
+                new Set(piiPrompt.matches.map((m) => m.label))
+              ).join(", ")}
+              ). Deseja mascarar antes de enviar para a IA?
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => handlePiiConfirm(true)}
+                className="h-8 px-3 rounded-lg font-medium bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white transition-colors"
+              >
+                Mascarar e enviar
+              </button>
+              <button
+                type="button"
+                onClick={() => handlePiiConfirm(false)}
+                className="h-8 px-3 rounded-lg font-medium bg-[var(--bg-card)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-colors"
+              >
+                Enviar mesmo assim
+              </button>
+              <button
+                type="button"
+                onClick={() => setPiiPrompt(null)}
+                className="h-8 px-2.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        )}
+
+        {clipboardToast && (
+          <div className="bg-emerald-600/10 border border-emerald-600/20 text-emerald-700 dark:text-emerald-300 px-4 py-2.5 rounded-xl text-xs">
+            {clipboardToast}
+          </div>
+        )}
 
         {errorMsg && (
           <div className="bg-red-600/10 border border-red-600/20 text-red-700 dark:text-red-300 px-4 py-3 rounded-xl text-xs">
@@ -468,13 +1049,49 @@ export default function HumanTxtApp() {
         {/* Dual Editorial Panes */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {/* Input Pane */}
-          <section className="bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-2xl p-5 flex flex-col gap-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-none">
+          <section
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDraggingFile(true);
+            }}
+            onDragLeave={() => setIsDraggingFile(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDraggingFile(false);
+              const file = e.dataTransfer.files?.[0];
+              if (file) void handleFileImport(file);
+            }}
+            className={`bg-[var(--bg-card)] border rounded-2xl p-5 flex flex-col gap-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-none transition-colors ${
+              isDraggingFile
+                ? "border-[var(--accent)] bg-[var(--accent)]/5"
+                : "border-[var(--border-hairline)]"
+            }`}
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".txt,.md,.docx"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void handleFileImport(file);
+                e.target.value = "";
+              }}
+            />
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-semibold text-[var(--text-primary)]">
                   1. Seu texto
                 </span>
                 <div className="flex items-center gap-1 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    title="Importar arquivo .txt, .md ou .docx (ou arraste aqui)"
+                    className="px-1.5 py-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-colors"
+                  >
+                    Importar
+                  </button>
                   <button
                     type="button"
                     onClick={() => setInputText(SAMPLE_PT)}
@@ -508,26 +1125,63 @@ export default function HumanTxtApp() {
                 </div>
               </div>
 
-              {inputText.trim() && (
-                <span
-                  className={`text-xs font-medium px-2 py-0.5 rounded-md border tabular-nums ${getScoreTagClasses(
-                    liveAnalysis.aiProbability
-                  )}`}
-                >
-                  {liveAnalysis.aiProbability}% IA ·{" "}
-                  {getVerdictLabel(liveAnalysis.verdict)}
-                </span>
-              )}
+              <div className="flex items-center gap-2">
+                <div className="inline-flex rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-page)] p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setInputViewMode("edit")}
+                    className={`px-2 py-0.5 rounded-md font-medium transition-colors ${
+                      inputViewMode === "edit"
+                        ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    Editar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setInputViewMode("xray")}
+                    title="Inspeciona marcas invisíveis, homóglifos e clichês de IA diretamente no texto"
+                    className={`px-2 py-0.5 rounded-md font-medium transition-colors inline-flex items-center gap-1 ${
+                      inputViewMode === "xray"
+                        ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    <span>Raio-X</span>
+                    {liveSanitize.totalMarkersFound > 0 && (
+                      <span className="px-1 rounded bg-rose-500/15 text-rose-700 dark:text-rose-300 tabular-nums">
+                        {liveSanitize.totalMarkersFound}
+                      </span>
+                    )}
+                  </button>
+                </div>
+
+                {inputText.trim() && (
+                  <span
+                    className={`text-xs font-medium px-2 py-0.5 rounded-md border tabular-nums ${getScoreTagClasses(
+                      liveAnalysis.aiProbability
+                    )}`}
+                  >
+                    {liveAnalysis.aiProbability}% IA ·{" "}
+                    {getVerdictLabel(liveAnalysis.verdict)}
+                  </span>
+                )}
+              </div>
             </div>
 
-            <textarea
-              value={inputText}
-              onChange={(e) => setInputText(e.target.value)}
-              placeholder="Cole aqui o texto que você quer verificar, limpar ou humanizar..."
-              rows={11}
-              maxLength={50000}
-              className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-y leading-relaxed"
-            />
+            {inputViewMode === "xray" ? (
+              <XRayView segments={xraySegments} />
+            ) : (
+              <textarea
+                value={inputText}
+                onChange={(e) => setInputText(e.target.value)}
+                placeholder="Cole aqui o texto que você quer verificar, limpar ou humanizar..."
+                rows={11}
+                maxLength={50000}
+                className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-y leading-relaxed"
+              />
+            )}
 
             <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2 text-xs text-[var(--text-muted)] tabular-nums">
@@ -561,7 +1215,7 @@ export default function HumanTxtApp() {
                   disabled={!inputText.trim() || isProcessing}
                   title={
                     provider === "local"
-                      ? "Limpa marcas e aplica ajustes locais para deixar o texto mais natural"
+                      ? "Limpa marcas e aplica ajustes locais de tom e intensidade para deixar o texto mais natural"
                       : `Limpa marcas e reescreve usando ${activeProviderLabel}`
                   }
                   className="flex-1 sm:flex-none h-9 px-4 rounded-lg text-xs font-medium bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98]"
@@ -578,33 +1232,67 @@ export default function HumanTxtApp() {
               <span className="text-xs font-semibold text-[var(--text-primary)]">
                 2. Resultado pronto
               </span>
-              {afterAnalysis ? (
-                <span
-                  className={`text-xs font-medium px-2 py-0.5 rounded-md border tabular-nums ${getScoreTagClasses(
-                    afterAnalysis.aiProbability
-                  )}`}
-                >
-                  {afterAnalysis.aiProbability}% IA ·{" "}
-                  {getVerdictLabel(afterAnalysis.verdict)}
-                </span>
-              ) : (
-                <span className="text-xs text-[var(--text-muted)]">
-                  Escolha uma ação ao lado
-                </span>
-              )}
+              <div className="flex items-center gap-2">
+                {outputText.trim() && (
+                  <div className="inline-flex rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-page)] p-0.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setOutputViewMode("result")}
+                      className={`px-2 py-0.5 rounded-md font-medium transition-colors ${
+                        outputViewMode === "result"
+                          ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs"
+                          : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      Resultado
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOutputViewMode("diff")}
+                      title="Compara palavras removidas e adicionadas em relação ao texto original"
+                      className={`px-2 py-0.5 rounded-md font-medium transition-colors ${
+                        outputViewMode === "diff"
+                          ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs"
+                          : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      Comparar (Diff)
+                    </button>
+                  </div>
+                )}
+
+                {afterAnalysis ? (
+                  <span
+                    className={`text-xs font-medium px-2 py-0.5 rounded-md border tabular-nums ${getScoreTagClasses(
+                      afterAnalysis.aiProbability
+                    )}`}
+                  >
+                    {afterAnalysis.aiProbability}% IA ·{" "}
+                    {getVerdictLabel(afterAnalysis.verdict)}
+                  </span>
+                ) : (
+                  <span className="text-xs text-[var(--text-muted)]">
+                    Escolha uma ação ao lado
+                  </span>
+                )}
+              </div>
             </div>
 
-            <textarea
-              value={outputText}
-              onChange={(e) => {
-                setOutputText(e.target.value);
-                setAfterAnalysis(null);
-                setAfterSanitize(null);
-              }}
-              placeholder="Seu texto limpo ou reescrito vai aparecer aqui, pronto para copiar."
-              rows={11}
-              className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-y leading-relaxed"
-            />
+            {outputViewMode === "diff" && outputText ? (
+              <DiffView tokens={diffTokens} />
+            ) : (
+              <textarea
+                value={outputText}
+                onChange={(e) => {
+                  setOutputText(e.target.value);
+                  setAfterAnalysis(null);
+                  setAfterSanitize(null);
+                }}
+                placeholder="Seu texto limpo ou reescrito vai aparecer aqui, pronto para copiar."
+                rows={11}
+                className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-y leading-relaxed"
+              />
+            )}
 
             <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
               {afterAnalysis ? (
@@ -631,7 +1319,7 @@ export default function HumanTxtApp() {
 
               <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                 {provider !== "local" ? (
-                  <div className="flex items-center gap-1.5 flex-1 sm:flex-none">
+                  <div className="flex flex-wrap items-center gap-1.5 flex-1 sm:flex-none">
                     <select
                       aria-label="Idioma de tradução"
                       value={targetLang}
@@ -640,7 +1328,11 @@ export default function HumanTxtApp() {
                           e.target.value as TargetTranslationLanguage
                         )
                       }
-                      disabled={!outputText.trim() || isTranslating}
+                      disabled={
+                        (!outputText.trim() && !inputText.trim()) ||
+                        isTranslating ||
+                        isProcessing
+                      }
                       className="h-9 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-xs text-[var(--text-primary)] disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                     >
                       {TRANSLATION_LANGUAGES.map((lang) => (
@@ -653,15 +1345,37 @@ export default function HumanTxtApp() {
                       type="button"
                       onClick={handleTranslate}
                       disabled={
-                        !outputText.trim() || isTranslating || isProcessing
+                        (!outputText.trim() && !inputText.trim()) ||
+                        isTranslating ||
+                        isProcessing
+                      }
+                      title={
+                        outputText.trim()
+                          ? "Traduz o resultado atual para o idioma selecionado"
+                          : "Traduz diretamente o texto de entrada para o idioma selecionado"
                       }
                       className="h-9 px-3.5 rounded-lg text-xs font-medium bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:opacity-90 disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98]"
                     >
-                      {isTranslating ? "Traduzindo..." : "Traduzir"}
+                      {isTranslating && !isProcessing
+                        ? "Traduzindo..."
+                        : "Traduzir"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleHumanizeAndTranslate}
+                      disabled={
+                        !inputText.trim() || isTranslating || isProcessing
+                      }
+                      title="Humaniza o texto de entrada e traduz para o idioma selecionado em seguida"
+                      className="h-9 px-3.5 rounded-lg text-xs font-medium bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:opacity-90 disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98]"
+                    >
+                      {isTranslating && isProcessing
+                        ? "Processando..."
+                        : "Humanizar e traduzir"}
                     </button>
                   </div>
                 ) : (
-                  outputText.trim() && (
+                  (outputText.trim() || inputText.trim()) && (
                     <button
                       type="button"
                       onClick={() => setShowSettings(true)}
@@ -671,6 +1385,21 @@ export default function HumanTxtApp() {
                     </button>
                   )
                 )}
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadTextFile(
+                      outputText,
+                      preserveMarkdown ? "pluma-resultado.md" : "pluma-resultado.txt"
+                    )
+                  }
+                  disabled={!outputText}
+                  title="Baixar resultado em arquivo"
+                  className="h-9 px-3 rounded-lg text-xs font-medium bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:opacity-90 disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98]"
+                >
+                  Baixar
+                </button>
 
                 <button
                   type="button"
@@ -725,7 +1454,11 @@ export default function HumanTxtApp() {
 
         {/* Friendly Diagnostic & Collapsible Technical Details */}
         {inputText.trim() && (
-          <DiagnosticPanel analysis={liveAnalysis} sanitize={liveSanitize} />
+          <DiagnosticPanel
+            analysis={liveAnalysis}
+            sanitize={liveSanitize}
+            onApplyPatternFix={handleApplyPatternFix}
+          />
         )}
       </main>
 
