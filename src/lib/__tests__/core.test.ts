@@ -17,6 +17,7 @@ import {
 import { buildHumanizePrompts, humanizeLocally } from "../humanizer";
 import {
   invokeLLM,
+  invokeLLMStream,
   testProviderConnection,
   validateOllamaUrl,
 } from "../llmClient";
@@ -489,6 +490,105 @@ describe("getVerdictLabel & offline clientEngine", () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it("streams SSE chunks and returns final result in runHumanize when onChunk is provided", async () => {
+    const originalFetch = globalThis.fetch;
+    const chunks: string[] = [];
+    const encoder = new TextEncoder();
+
+    const finalResult = {
+      humanizedText: "Texto final limpo.",
+      beforeSanitize: {
+        cleanedText: "Texto",
+        hiddenMarkersFound: 0,
+        typographicMarkersFound: 0,
+        totalMarkersFound: 0,
+        riskLevel: "clean",
+        details: [],
+      },
+      afterSanitize: {
+        cleanedText: "Texto final limpo.",
+        hiddenMarkersFound: 0,
+        typographicMarkersFound: 0,
+        totalMarkersFound: 0,
+        riskLevel: "clean",
+        details: [],
+      },
+      beforeAnalysis: {
+        language: "pt",
+        aiProbability: 50,
+        verdict: "mixed",
+        flaggedPatterns: [],
+        metrics: {
+          wordCount: 3,
+          sentenceCount: 1,
+          avgSentenceLength: 3,
+          sentenceLengthStdDev: 0,
+          typeTokenRatio: 1,
+          clicheHits: 0,
+          aiTransitionDensity: 0,
+        },
+      },
+      afterAnalysis: {
+        language: "pt",
+        aiProbability: 10,
+        verdict: "human",
+        flaggedPatterns: [],
+        metrics: {
+          wordCount: 3,
+          sentenceCount: 1,
+          avgSentenceLength: 3,
+          sentenceLengthStdDev: 0,
+          typeTokenRatio: 1,
+          clicheHits: 0,
+          aiTransitionDensity: 0,
+        },
+      },
+      providerUsed: "openai",
+    };
+
+    globalThis.fetch = async () => {
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode('data: {"type":"chunk","text":"Texto "}\n\n')
+          );
+          controller.enqueue(
+            encoder.encode('data: {"type":"chunk","text":"final limpo."}\n\n')
+          );
+          controller.enqueue(
+            encoder.encode(
+              `data: ${JSON.stringify({ type: "done", result: finalResult })}\n\n`
+            )
+          );
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    };
+
+    try {
+      const res = await runHumanize({
+        text: "Texto",
+        language: "pt",
+        tone: "natural",
+        intensity: "balanced",
+        provider: "openai",
+        apiKey: "sk-test",
+        sanitizeOptions: {},
+        onChunk: (delta) => chunks.push(delta),
+      });
+
+      assert.deepEqual(chunks, ["Texto ", "final limpo."]);
+      assert.equal(res.humanizedText, "Texto final limpo.");
+      assert.equal(res.providerUsed, "openai");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });
 
 describe("invokeLLM", () => {
@@ -647,4 +747,188 @@ describe("testProviderConnection", () => {
     }
   });
 });
+
+describe("invokeLLMStream", () => {
+  it("parses OpenAI SSE stream chunks", async () => {
+    const originalFetch = globalThis.fetch;
+    const encoder = new TextEncoder();
+    const chunks: string[] = [];
+
+    globalThis.fetch = async () => {
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode(
+              'data: {"choices":[{"delta":{"content":"Olá "}}]}\n\n'
+            )
+          );
+          controller.enqueue(
+            encoder.encode(
+              'data: {"choices":[{"delta":{"content":"mundo"}}]}\n\ndata: [DONE]\n\n'
+            )
+          );
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    };
+
+    try {
+      const full = await invokeLLMStream(
+        {
+          provider: "openai",
+          systemPrompt: "sys",
+          userPrompt: "usr",
+          apiKey: "sk-test",
+        },
+        (delta) => chunks.push(delta)
+      );
+      assert.deepEqual(chunks, ["Olá ", "mundo"]);
+      assert.equal(full, "Olá mundo");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("parses Anthropic SSE content_block_delta chunks", async () => {
+    const originalFetch = globalThis.fetch;
+    const encoder = new TextEncoder();
+    const chunks: string[] = [];
+
+    globalThis.fetch = async () => {
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode(
+              'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Hi "}}\n\n'
+            )
+          );
+          controller.enqueue(
+            encoder.encode(
+              'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"there"}}\n\n'
+            )
+          );
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    };
+
+    try {
+      const full = await invokeLLMStream(
+        {
+          provider: "anthropic",
+          systemPrompt: "sys",
+          userPrompt: "usr",
+          apiKey: "ant-test",
+        },
+        (delta) => chunks.push(delta)
+      );
+      assert.deepEqual(chunks, ["Hi ", "there"]);
+      assert.equal(full, "Hi there");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("parses Gemini streamGenerateContent?alt=sse with x-goog-api-key header", async () => {
+    const originalFetch = globalThis.fetch;
+    const encoder = new TextEncoder();
+    const chunks: string[] = [];
+    let capturedUrl = "";
+    let capturedHeaders: Record<string, string> = {};
+
+    globalThis.fetch = async (input, init) => {
+      capturedUrl = String(input);
+      capturedHeaders = Object.fromEntries(
+        new Headers(init?.headers).entries()
+      );
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode(
+              'data: {"candidates":[{"content":{"parts":[{"text":"Bom "}]}}]}\n\n'
+            )
+          );
+          controller.enqueue(
+            encoder.encode(
+              'data: {"candidates":[{"content":{"parts":[{"text":"dia"}]}}]}\n\n'
+            )
+          );
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    };
+
+    try {
+      const full = await invokeLLMStream(
+        {
+          provider: "gemini",
+          systemPrompt: "sys",
+          userPrompt: "usr",
+          apiKey: "gem-stream-key",
+        },
+        (delta) => chunks.push(delta)
+      );
+      assert.ok(capturedUrl.includes("streamGenerateContent?alt=sse"));
+      assert.ok(!capturedUrl.includes("gem-stream-key"));
+      assert.equal(capturedHeaders["x-goog-api-key"], "gem-stream-key");
+      assert.deepEqual(chunks, ["Bom ", "dia"]);
+      assert.equal(full, "Bom dia");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("parses Ollama NDJSON stream chunks", async () => {
+    const originalFetch = globalThis.fetch;
+    const encoder = new TextEncoder();
+    const chunks: string[] = [];
+
+    globalThis.fetch = async () => {
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode('{"message":{"content":"Tudo "},"done":false}\n')
+          );
+          controller.enqueue(
+            encoder.encode('{"message":{"content":"bem"},"done":true}\n')
+          );
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { "content-type": "application/x-ndjson" },
+      });
+    };
+
+    try {
+      const full = await invokeLLMStream(
+        {
+          provider: "ollama",
+          systemPrompt: "sys",
+          userPrompt: "usr",
+          ollamaUrl: "http://localhost:11434",
+        },
+        (delta) => chunks.push(delta)
+      );
+      assert.deepEqual(chunks, ["Tudo ", "bem"]);
+      assert.equal(full, "Tudo bem");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
 

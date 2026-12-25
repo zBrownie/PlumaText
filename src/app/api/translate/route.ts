@@ -6,7 +6,7 @@ import {
 } from "@/lib/apiGuard";
 import { analyzeText } from "@/lib/detector";
 import { HumanizeTone, LLMProvider } from "@/lib/humanizer";
-import { invokeLLM } from "@/lib/llmClient";
+import { invokeLLM, invokeLLMStream } from "@/lib/llmClient";
 import { sanitizeText, SanitizeOptions } from "@/lib/sanitizer";
 import {
   buildTranslatePrompts,
@@ -23,6 +23,7 @@ interface TranslateRequestBody {
   model?: string;
   ollamaUrl?: string;
   sanitizeOptions?: SanitizeOptions;
+  stream?: boolean;
 }
 
 const VALID_CODES = new Set<string>(TRANSLATION_LANGUAGES.map((l) => l.code));
@@ -77,6 +78,72 @@ export async function POST(request: NextRequest) {
       targetLanguage,
       tone
     );
+
+    if (body.stream === true) {
+      const encoder = new TextEncoder();
+      const readable = new ReadableStream({
+        async start(controller) {
+          const sendEvent = (payload: unknown) => {
+            controller.enqueue(
+              encoder.encode(`data: ${JSON.stringify(payload)}\n\n`)
+            );
+          };
+
+          try {
+            const translatedRaw = await invokeLLMStream(
+              {
+                provider,
+                systemPrompt,
+                userPrompt,
+                apiKey: body.apiKey,
+                model: body.model,
+                ollamaUrl: body.ollamaUrl,
+              },
+              (delta) => sendEvent({ type: "chunk", text: delta })
+            );
+
+            if (!translatedRaw) {
+              throw new Error("Resposta vazia do provedor ao traduzir.");
+            }
+
+            const afterSanitize = sanitizeText(translatedRaw, sanitizeOptions);
+            const translatedText = afterSanitize.cleanedText;
+            const afterAnalysis =
+              targetLanguage === "pt" || targetLanguage === "en"
+                ? analyzeText(translatedText, targetLanguage)
+                : null;
+
+            sendEvent({
+              type: "done",
+              result: {
+                translatedText,
+                targetLanguage,
+                afterSanitize,
+                afterAnalysis,
+              },
+            });
+          } catch (err) {
+            sendEvent({
+              type: "error",
+              error:
+                err instanceof Error
+                  ? err.message
+                  : "Erro ao traduzir o texto.",
+            });
+          } finally {
+            controller.close();
+          }
+        },
+      });
+
+      return new Response(readable, {
+        headers: {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          Connection: "keep-alive",
+        },
+      });
+    }
 
     const translatedRaw = await invokeLLM({
       provider,

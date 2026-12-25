@@ -14,6 +14,7 @@ import {
 } from "./humanizer";
 import { isTauriRuntime } from "./runtime";
 import {
+  invokeLLMStream,
   TestConnectionOptions,
   TestConnectionResult,
   testProviderConnection,
@@ -31,6 +32,7 @@ export interface ClientHumanizeParams {
   model?: string;
   ollamaUrl?: string;
   sanitizeOptions: SanitizeOptions;
+  onChunk?: (chunk: string) => void;
 }
 
 export interface ClientHumanizeResult {
@@ -52,6 +54,7 @@ export interface ClientTranslateParams {
   model?: string;
   ollamaUrl?: string;
   sanitizeOptions: SanitizeOptions;
+  onChunk?: (chunk: string) => void;
 }
 
 export interface ClientTranslateResult {
@@ -109,15 +112,89 @@ async function readJsonSafe<T>(res: Response, fallbackError: string): Promise<T>
   return data as T;
 }
 
+async function readSSEResponse<T>(
+  res: Response,
+  fallbackError: string,
+  onChunk: (chunk: string) => void
+): Promise<T> {
+  const contentType = res.headers.get("content-type") ?? "";
+  if (!res.ok || !contentType.includes("text/event-stream") || !res.body) {
+    return readJsonSafe<T>(res, fallbackError);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+  let finalResult: T | null = null;
+
+  const processLine = (rawLine: string) => {
+    const line = rawLine.replace(/\r$/, "");
+    if (!line.startsWith("data:")) return;
+    const payload = line.slice(5).trimStart();
+    if (!payload) return;
+    let parsed: { type?: string; text?: string; result?: T; error?: string };
+    try {
+      parsed = JSON.parse(payload);
+    } catch {
+      return;
+    }
+    if (parsed.type === "chunk" && typeof parsed.text === "string") {
+      onChunk(parsed.text);
+    } else if (parsed.type === "done" && parsed.result !== undefined) {
+      finalResult = parsed.result;
+    } else if (parsed.type === "error") {
+      throw new Error(parsed.error || fallbackError);
+    }
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        processLine(line);
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      for (const line of buffer.split("\n")) {
+        processLine(line);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  if (finalResult === null) {
+    throw new Error(fallbackError);
+  }
+  return finalResult;
+}
+
 export async function runHumanize(
   params: ClientHumanizeParams
 ): Promise<ClientHumanizeResult> {
+  const { onChunk, ...requestBody } = params;
+
   if (params.provider !== "local" && !isTauriRuntime()) {
     const res = await fetch("/api/humanize", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(params),
+      body: JSON.stringify(
+        onChunk ? { ...requestBody, stream: true } : requestBody
+      ),
     });
+
+    if (onChunk) {
+      return readSSEResponse<ClientHumanizeResult>(
+        res,
+        "Falha ao processar o texto",
+        onChunk
+      );
+    }
 
     return readJsonSafe<ClientHumanizeResult>(
       res,
@@ -152,14 +229,26 @@ export async function runHumanize(
     );
 
     try {
-      rewritten = await callDesktopLLM({
-        provider: params.provider,
-        systemPrompt,
-        userPrompt,
-        apiKey: params.apiKey,
-        model: params.model,
-        ollamaUrl: params.ollamaUrl,
-      });
+      rewritten = params.onChunk
+        ? await invokeLLMStream(
+            {
+              provider: params.provider,
+              systemPrompt,
+              userPrompt,
+              apiKey: params.apiKey,
+              model: params.model,
+              ollamaUrl: params.ollamaUrl,
+            },
+            params.onChunk
+          )
+        : await callDesktopLLM({
+            provider: params.provider,
+            systemPrompt,
+            userPrompt,
+            apiKey: params.apiKey,
+            model: params.model,
+            ollamaUrl: params.ollamaUrl,
+          });
 
       if (!rewritten) {
         throw new Error("Resposta vazia do provedor de IA.");
@@ -197,12 +286,24 @@ export async function runHumanize(
 export async function runTranslate(
   params: ClientTranslateParams
 ): Promise<ClientTranslateResult> {
+  const { onChunk, ...requestBody } = params;
+
   if (!isTauriRuntime()) {
     const res = await fetch("/api/translate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(params),
+      body: JSON.stringify(
+        onChunk ? { ...requestBody, stream: true } : requestBody
+      ),
     });
+
+    if (onChunk) {
+      return readSSEResponse<ClientTranslateResult>(
+        res,
+        "Falha ao traduzir o texto",
+        onChunk
+      );
+    }
 
     return readJsonSafe<ClientTranslateResult>(
       res,
@@ -226,14 +327,26 @@ export async function runTranslate(
     params.tone
   );
 
-  const translatedRaw = await callDesktopLLM({
-    provider: params.provider,
-    systemPrompt,
-    userPrompt,
-    apiKey: params.apiKey,
-    model: params.model,
-    ollamaUrl: params.ollamaUrl,
-  });
+  const translatedRaw = onChunk
+    ? await invokeLLMStream(
+        {
+          provider: params.provider,
+          systemPrompt,
+          userPrompt,
+          apiKey: params.apiKey,
+          model: params.model,
+          ollamaUrl: params.ollamaUrl,
+        },
+        onChunk
+      )
+    : await callDesktopLLM({
+        provider: params.provider,
+        systemPrompt,
+        userPrompt,
+        apiKey: params.apiKey,
+        model: params.model,
+        ollamaUrl: params.ollamaUrl,
+      });
 
   if (!translatedRaw) {
     throw new Error("Resposta vazia do provedor ao traduzir.");
@@ -279,7 +392,8 @@ export async function runHumanizeAndTranslate(
     );
   }
 
-  const humanized = await runHumanize(params);
+  const { onChunk, ...humanizeParams } = params;
+  const humanized = await runHumanize(humanizeParams);
   const translated = await runTranslate({
     text: humanized.humanizedText,
     targetLanguage: params.targetLanguage,
@@ -289,6 +403,7 @@ export async function runHumanizeAndTranslate(
     model: params.model,
     ollamaUrl: params.ollamaUrl,
     sanitizeOptions: params.sanitizeOptions,
+    onChunk,
   });
 
   return {

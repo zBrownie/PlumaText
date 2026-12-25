@@ -217,6 +217,9 @@ export default function HumanTxtApp() {
     setIsProcessing(true);
     setErrorMsg(null);
     setFallbackNotice(null);
+    setOutputText("");
+    setAfterAnalysis(null);
+    setAfterSanitize(null);
 
     try {
       const data = await runHumanize({
@@ -229,6 +232,7 @@ export default function HumanTxtApp() {
         model: model.trim() || undefined,
         ollamaUrl: ollamaUrl.trim() || undefined,
         sanitizeOptions,
+        onChunk: (chunk) => setOutputText((prev) => prev + chunk),
       });
 
       setOutputText(data.humanizedText);
@@ -276,6 +280,9 @@ export default function HumanTxtApp() {
     setIsTranslating(true);
     setErrorMsg(null);
     setFallbackNotice(null);
+    setOutputText("");
+    setAfterAnalysis(null);
+    setAfterSanitize(null);
 
     try {
       const data = await runTranslate({
@@ -287,6 +294,7 @@ export default function HumanTxtApp() {
         model: model.trim() || undefined,
         ollamaUrl: ollamaUrl.trim() || undefined,
         sanitizeOptions,
+        onChunk: (chunk) => setOutputText((prev) => prev + chunk),
       });
 
       setOutputText(data.translatedText);
@@ -307,6 +315,9 @@ export default function HumanTxtApp() {
     setIsTranslating(true);
     setErrorMsg(null);
     setFallbackNotice(null);
+    setOutputText("");
+    setAfterAnalysis(null);
+    setAfterSanitize(null);
 
     try {
       const data = await runHumanizeAndTranslate({
@@ -320,6 +331,7 @@ export default function HumanTxtApp() {
         ollamaUrl: ollamaUrl.trim() || undefined,
         sanitizeOptions,
         targetLanguage: targetLang,
+        onChunk: (chunk) => setOutputText((prev) => prev + chunk),
       });
 
       setOutputText(data.translatedText);
