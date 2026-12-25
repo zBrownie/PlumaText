@@ -157,19 +157,16 @@ export default function HumanTxtApp() {
   const [tone, setTone] = useState<HumanizeTone>("natural");
   const [intensity, setIntensity] = useState<HumanizeIntensity>("balanced");
 
+  const [initialSettings] = useState(loadSavedSettings);
   const [provider, setProvider] = useState<LLMProvider>(
-    () => loadSavedSettings().provider
+    initialSettings.provider
   );
-  const [apiKey, setApiKey] = useState<string>(
-    () => loadSavedSettings().apiKey
-  );
+  const [apiKey, setApiKey] = useState<string>(initialSettings.apiKey);
   const [rememberApiKey, setRememberApiKey] = useState<boolean>(
-    () => loadSavedSettings().rememberApiKey
+    initialSettings.rememberApiKey
   );
-  const [model, setModel] = useState<string>(() => loadSavedSettings().model);
-  const [ollamaUrl, setOllamaUrl] = useState<string>(
-    () => loadSavedSettings().ollamaUrl
-  );
+  const [model, setModel] = useState<string>(initialSettings.model);
+  const [ollamaUrl, setOllamaUrl] = useState<string>(initialSettings.ollamaUrl);
   const [showSettings, setShowSettings] = useState<boolean>(false);
 
   const [sanitizeOptions, setSanitizeOptions] = useState<SanitizeOptions>({
@@ -540,6 +537,7 @@ export default function HumanTxtApp() {
     setOutputText("");
     setAfterAnalysis(null);
     setAfterSanitize(null);
+    scrollToOutputOnMobile();
 
     try {
       const data = await runHumanizeAndTranslate({
@@ -1168,6 +1166,7 @@ export default function HumanTxtApp() {
                       onClick={() => {
                         setInputText("");
                         setOutputText("");
+                        setOutputViewMode("result");
                         setAfterAnalysis(null);
                         setAfterSanitize(null);
                         setErrorMsg(null);
