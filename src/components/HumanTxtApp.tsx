@@ -206,11 +206,22 @@ export default function HumanTxtApp() {
   const [presetNameInput, setPresetNameInput] = useState<string>("");
   const [isDraggingFile, setIsDraggingFile] = useState<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const outputSectionRef = useRef<HTMLElement | null>(null);
   const [piiPrompt, setPiiPrompt] = useState<{
     action: "humanize" | "translate" | "humanizeAndTranslate";
     matches: PIIMatch[];
   } | null>(null);
   const [clipboardToast, setClipboardToast] = useState<string | null>(null);
+
+  function scrollToOutputOnMobile() {
+    if (typeof window === "undefined" || window.innerWidth >= 1024) return;
+    requestAnimationFrame(() => {
+      outputSectionRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+      });
+    });
+  }
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
@@ -398,6 +409,7 @@ export default function HumanTxtApp() {
       if (data.fallbackReason) {
         setFallbackNotice(data.fallbackReason);
       }
+      scrollToOutputOnMobile();
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Erro inesperado ao humanizar"
@@ -442,6 +454,7 @@ export default function HumanTxtApp() {
         aiAfter: cleanedAnalysis.aiProbability,
       })
     );
+    scrollToOutputOnMobile();
   }
 
   async function handleCopy() {
@@ -494,6 +507,7 @@ export default function HumanTxtApp() {
           aiAfter: data.afterAnalysis?.aiProbability ?? null,
         })
       );
+      scrollToOutputOnMobile();
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Erro inesperado ao traduzir"
@@ -670,7 +684,8 @@ export default function HumanTxtApp() {
               type="button"
               onClick={() => setShowHistory((v) => !v)}
               aria-expanded={showHistory}
-              className={`h-9 inline-flex items-center gap-1.5 px-3 rounded-lg text-xs font-medium border transition-[colors,transform] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+              aria-label="Histórico recente"
+              className={`h-9 inline-flex items-center gap-1.5 px-2.5 sm:px-3 rounded-lg text-xs font-medium border transition-[colors,transform] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                 showHistory
                   ? "bg-[var(--text-primary)] text-[var(--bg-page)] border-transparent"
                   : "bg-[var(--bg-card)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)]"
@@ -689,7 +704,7 @@ export default function HumanTxtApp() {
                 <circle cx="12" cy="12" r="9" />
                 <path d="M12 7v5l3 2" />
               </svg>
-              <span>Histórico</span>
+              <span className="hidden sm:inline">Histórico</span>
               {isClient && history.length > 0 && (
                 <span
                   className={`px-1.5 py-0.2 rounded font-mono tabular-nums text-[11px] ${
@@ -706,7 +721,7 @@ export default function HumanTxtApp() {
               type="button"
               onClick={() => setShowSettings((v) => !v)}
               aria-expanded={showSettings}
-              className={`h-9 inline-flex items-center gap-2 px-3 rounded-lg text-xs font-medium border transition-[colors,transform] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+              className={`h-9 inline-flex items-center gap-2 px-2.5 sm:px-3 rounded-lg text-xs font-medium border transition-[colors,transform] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                 showSettings
                   ? "bg-[var(--text-primary)] text-[var(--bg-page)] border-transparent"
                   : "bg-[var(--bg-card)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)]"
@@ -777,34 +792,34 @@ export default function HumanTxtApp() {
             </button>
           </div>
         </div>
-
-        {showSettings && (
-          <SettingsDrawer
-            isDesktop={isDesktop}
-            provider={provider}
-            onProviderChange={setProvider}
-            model={model}
-            onModelChange={setModel}
-            apiKey={apiKey}
-            onApiKeyChange={setApiKey}
-            rememberApiKey={rememberApiKey}
-            onRememberApiKeyChange={setRememberApiKey}
-            ollamaUrl={ollamaUrl}
-            onOllamaUrlChange={setOllamaUrl}
-            sanitizeOptions={sanitizeOptions}
-            onSanitizeOptionsChange={setSanitizeOptions}
-            preserveMarkdown={preserveMarkdown}
-            onPreserveMarkdownChange={setPreserveMarkdown}
-          />
-        )}
       </header>
 
+      {showSettings && (
+        <SettingsDrawer
+          isDesktop={isDesktop}
+          provider={provider}
+          onProviderChange={setProvider}
+          model={model}
+          onModelChange={setModel}
+          apiKey={apiKey}
+          onApiKeyChange={setApiKey}
+          rememberApiKey={rememberApiKey}
+          onRememberApiKeyChange={setRememberApiKey}
+          ollamaUrl={ollamaUrl}
+          onOllamaUrlChange={setOllamaUrl}
+          sanitizeOptions={sanitizeOptions}
+          onSanitizeOptionsChange={setSanitizeOptions}
+          preserveMarkdown={preserveMarkdown}
+          onPreserveMarkdownChange={setPreserveMarkdown}
+        />
+      )}
+
       {/* Main Workspace */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-7 space-y-5">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-7 space-y-5">
         {/* Editorial Studio Header & Controls Strip */}
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-1">
           <div className="space-y-1">
-            <h1 className="font-serif text-2xl sm:text-[26px] font-medium tracking-tight text-[var(--text-primary)] leading-tight">
+            <h1 className="font-serif text-xl sm:text-[26px] font-medium tracking-tight text-[var(--text-primary)] leading-tight">
               Revisão editorial, limpeza de marcas e humanização
             </h1>
             <p className="text-xs sm:text-[13px] text-[var(--text-secondary)]">
@@ -812,13 +827,13 @@ export default function HumanTxtApp() {
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-xl p-1.5 shadow-2xs">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-xl p-2 sm:p-1.5 shadow-2xs">
             <select
               aria-label="Tom do texto"
               title="Define o estilo dos conectivos e expressões (funciona no modo offline e com IA)"
               value={tone}
               onChange={(e) => setTone(e.target.value as HumanizeTone)}
-              className="h-8 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-xs font-medium text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              className="h-10 sm:h-8 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-base sm:text-xs font-medium text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             >
               <option value="natural">Tom: Natural</option>
               <option value="casual">Tom: Casual</option>
@@ -833,7 +848,7 @@ export default function HumanTxtApp() {
               onChange={(e) =>
                 setIntensity(e.target.value as HumanizeIntensity)
               }
-              className="h-8 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-xs font-medium text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              className="h-10 sm:h-8 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-base sm:text-xs font-medium text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             >
               <option value="light">Reescrita: Leve</option>
               <option value="balanced">Reescrita: Equilibrada</option>
@@ -846,7 +861,7 @@ export default function HumanTxtApp() {
               onChange={(e) =>
                 setLanguage(e.target.value as SupportedLanguage | "auto")
               }
-              className="h-8 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-xs font-medium text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              className="h-10 sm:h-8 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-base sm:text-xs font-medium text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             >
               <option value="auto">
                 Idioma: Auto ({liveAnalysis.language.toUpperCase()})
@@ -864,7 +879,7 @@ export default function HumanTxtApp() {
                   if (e.target.value) handleApplyPreset(e.target.value);
                   e.target.value = "";
                 }}
-                className="h-8 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-xs font-medium text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                className="h-10 sm:h-8 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-base sm:text-xs font-medium text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
               >
                 <option value="" disabled>
                   Aplicar preset...
@@ -882,7 +897,7 @@ export default function HumanTxtApp() {
               onClick={() => setShowGlossary((v) => !v)}
               aria-expanded={showGlossary}
               title="Defina termos protegidos e salve presets de estilo"
-              className={`h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg text-xs font-medium border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+              className={`col-span-2 sm:col-span-1 h-10 sm:h-8 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-lg text-xs font-medium border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                 showGlossary || protectedTerms.length > 0
                   ? "bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--text-primary)]"
                   : "bg-[var(--bg-page)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -911,7 +926,7 @@ export default function HumanTxtApp() {
                     clearHistory();
                     setHistory([]);
                   }}
-                  className="text-xs text-[var(--text-muted)] hover:text-red-600 dark:hover:text-red-400 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded px-1.5 py-0.5"
+                  className="min-h-[36px] sm:min-h-0 text-xs text-[var(--text-muted)] hover:text-red-600 dark:hover:text-red-400 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded px-2 py-1"
                 >
                   Limpar histórico
                 </button>
@@ -967,7 +982,7 @@ export default function HumanTxtApp() {
                 value={protectedTermsInput}
                 onChange={(e) => setProtectedTermsInput(e.target.value)}
                 placeholder="Ex.: Pluma, Next.js, API, LGPD"
-                className="flex-1 h-9 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                className="flex-1 h-10 sm:h-9 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-3 text-base sm:text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
               />
             </div>
 
@@ -978,13 +993,13 @@ export default function HumanTxtApp() {
                   value={presetNameInput}
                   onChange={(e) => setPresetNameInput(e.target.value)}
                   placeholder="Nome do preset (ex: Blog Casual)"
-                  className="h-9 flex-1 sm:max-w-xs bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  className="h-10 sm:h-9 flex-1 sm:max-w-xs bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-3 text-base sm:text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 />
                 <button
                   type="button"
                   onClick={handleSavePreset}
                   disabled={!presetNameInput.trim()}
-                  className="h-9 px-3.5 rounded-lg text-xs font-medium bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] disabled:opacity-40 hover:opacity-90 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  className="h-10 sm:h-9 px-3.5 rounded-lg text-xs font-medium bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] disabled:opacity-40 hover:opacity-90 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
                   Salvar preset
                 </button>
@@ -994,12 +1009,12 @@ export default function HumanTxtApp() {
                   {presets.map((p) => (
                     <span
                       key={p.id}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)] text-[11px] text-[var(--text-secondary)]"
+                      className="inline-flex items-center gap-1 pl-2.5 pr-1 py-0.5 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)] text-[11px] text-[var(--text-secondary)]"
                     >
                       <button
                         type="button"
                         onClick={() => handleApplyPreset(p.id)}
-                        className="hover:text-[var(--text-primary)] font-medium"
+                        className="hover:text-[var(--text-primary)] font-medium py-1"
                       >
                         {p.name}
                       </button>
@@ -1007,7 +1022,7 @@ export default function HumanTxtApp() {
                         type="button"
                         onClick={() => setPresets(deletePreset(p.id))}
                         aria-label={`Remover preset ${p.name}`}
-                        className="text-[var(--text-muted)] hover:text-red-600"
+                        className="text-[var(--text-muted)] hover:text-red-600 px-1.5 py-1 rounded"
                       >
                         ×
                       </button>
@@ -1058,18 +1073,29 @@ export default function HumanTxtApp() {
         )}
 
         {clipboardToast && (
-          <div className="bg-emerald-600/10 border border-emerald-600/20 text-emerald-700 dark:text-emerald-300 px-4 py-2.5 rounded-xl text-xs">
+          <div
+            role="status"
+            aria-live="polite"
+            className="bg-emerald-600/10 border border-emerald-600/20 text-emerald-700 dark:text-emerald-300 px-4 py-2.5 rounded-xl text-xs"
+          >
             {clipboardToast}
           </div>
         )}
 
         {errorMsg && (
-          <div className="bg-red-600/10 border border-red-600/20 text-red-700 dark:text-red-300 px-4 py-3 rounded-xl text-xs">
+          <div
+            role="alert"
+            className="bg-red-600/10 border border-red-600/20 text-red-700 dark:text-red-300 px-4 py-3 rounded-xl text-xs"
+          >
             {errorMsg}
           </div>
         )}
         {fallbackNotice && (
-          <div className="bg-amber-600/10 border border-amber-600/20 text-amber-800 dark:text-amber-300 px-4 py-3 rounded-xl text-xs">
+          <div
+            role="status"
+            aria-live="polite"
+            className="bg-amber-600/10 border border-amber-600/20 text-amber-800 dark:text-amber-300 px-4 py-3 rounded-xl text-xs"
+          >
             Aviso: {fallbackNotice}
           </div>
         )}
@@ -1089,7 +1115,7 @@ export default function HumanTxtApp() {
               const file = e.dataTransfer.files?.[0];
               if (file) void handleFileImport(file);
             }}
-            className={`bg-[var(--bg-card)] border rounded-2xl p-5 sm:p-6 flex flex-col gap-4 shadow-[var(--shadow-card)] focus-within:border-[var(--border-strong)] transition-colors duration-150 ${
+            className={`bg-[var(--bg-card)] border rounded-2xl p-4 sm:p-6 flex flex-col gap-3.5 sm:gap-4 shadow-[var(--shadow-card)] focus-within:border-[var(--border-strong)] transition-colors duration-150 ${
               isDraggingFile
                 ? "border-[var(--accent)] bg-[var(--accent-soft)]"
                 : "border-[var(--border-hairline)]"
@@ -1107,30 +1133,30 @@ export default function HumanTxtApp() {
               }}
             />
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-hairline)]">
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
                   01 · Original
                 </span>
-                <div className="flex items-center gap-1 text-[11px]">
+                <div className="flex flex-wrap items-center gap-1 text-[11px]">
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     title="Importar arquivo .txt, .md ou .docx (ou arraste aqui)"
-                    className="px-2 py-0.5 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                    className="min-h-[34px] sm:min-h-0 px-2.5 py-1 sm:py-0.5 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                   >
                     Importar
                   </button>
                   <button
                     type="button"
                     onClick={() => setInputText(SAMPLE_PT)}
-                    className="px-2 py-0.5 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                    className="min-h-[34px] sm:min-h-0 px-2.5 py-1 sm:py-0.5 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                   >
                     Exemplo PT
                   </button>
                   <button
                     type="button"
                     onClick={() => setInputText(SAMPLE_EN)}
-                    className="px-2 py-0.5 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                    className="min-h-[34px] sm:min-h-0 px-2.5 py-1 sm:py-0.5 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                   >
                     Exemplo EN
                   </button>
@@ -1145,7 +1171,7 @@ export default function HumanTxtApp() {
                         setErrorMsg(null);
                         setFallbackNotice(null);
                       }}
-                      className="px-2 py-0.5 rounded-md text-[var(--text-muted)] hover:text-red-600 dark:hover:text-red-400 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                      className="min-h-[34px] sm:min-h-0 px-2.5 py-1 sm:py-0.5 rounded-md text-[var(--text-muted)] hover:text-red-600 dark:hover:text-red-400 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                     >
                       Limpar
                     </button>
@@ -1158,7 +1184,7 @@ export default function HumanTxtApp() {
                   <button
                     type="button"
                     onClick={() => setInputViewMode("edit")}
-                    className={`px-2.5 py-0.5 rounded-md font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                    className={`min-h-[32px] sm:min-h-0 px-2.5 py-1 sm:py-0.5 rounded-md font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                       inputViewMode === "edit"
                         ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-2xs"
                         : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -1170,7 +1196,7 @@ export default function HumanTxtApp() {
                     type="button"
                     onClick={() => setInputViewMode("xray")}
                     title="Inspeciona marcas invisíveis, homóglifos e clichês de IA diretamente no texto"
-                    className={`px-2.5 py-0.5 rounded-md font-medium transition-colors inline-flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                    className={`min-h-[32px] sm:min-h-0 px-2.5 py-1 sm:py-0.5 rounded-md font-medium transition-colors inline-flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                       inputViewMode === "xray"
                         ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-2xs"
                         : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -1206,9 +1232,9 @@ export default function HumanTxtApp() {
                 value={inputText}
                 onChange={(e) => setInputText(e.target.value)}
                 placeholder="Cole aqui o texto para verificar, limpar marcas invisíveis ou humanizar — ou arraste um arquivo .txt, .md ou .docx..."
-                rows={12}
+                rows={9}
                 maxLength={50000}
-                className="w-full bg-transparent text-[15px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-y leading-[1.7]"
+                className="w-full min-h-[210px] sm:min-h-[285px] bg-transparent text-base sm:text-[15px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-y leading-[1.7]"
               />
             )}
 
@@ -1234,7 +1260,7 @@ export default function HumanTxtApp() {
                   onClick={handleCleanOnly}
                   disabled={!inputText.trim() || isProcessing}
                   title="Remove apenas códigos invisíveis e pontuação típica de IA, mantendo suas palavras intactas"
-                  className="flex-1 sm:flex-none h-9 px-3.5 rounded-lg text-xs font-medium bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  className="flex-1 sm:flex-none h-10 sm:h-9 px-3.5 rounded-lg text-xs font-medium bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
                   Limpar marcas
                 </button>
@@ -1247,7 +1273,7 @@ export default function HumanTxtApp() {
                       ? "Limpa marcas e aplica ajustes locais de tom e intensidade para deixar o texto mais natural"
                       : `Limpa marcas e reescreve usando ${activeProviderLabel}`
                   }
-                  className="flex-1 sm:flex-none h-9 px-4 rounded-lg text-xs font-semibold bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white shadow-2xs disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  className="flex-1 sm:flex-none h-10 sm:h-9 px-4 rounded-lg text-xs font-semibold bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white shadow-2xs disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
                   {isProcessing ? "Processando..." : "Humanizar texto"}
                 </button>
@@ -1256,7 +1282,10 @@ export default function HumanTxtApp() {
           </section>
 
           {/* Output Pane */}
-          <section className="bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-2xl p-5 sm:p-6 flex flex-col gap-4 shadow-[var(--shadow-card)] focus-within:border-[var(--border-strong)] transition-colors duration-150">
+          <section
+            ref={outputSectionRef}
+            className="bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-2xl p-4 sm:p-6 flex flex-col gap-3.5 sm:gap-4 shadow-[var(--shadow-card)] focus-within:border-[var(--border-strong)] transition-colors duration-150"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-hairline)]">
               <span className="font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
                 02 · Resultado
@@ -1267,7 +1296,7 @@ export default function HumanTxtApp() {
                     <button
                       type="button"
                       onClick={() => setOutputViewMode("result")}
-                      className={`px-2.5 py-0.5 rounded-md font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                      className={`min-h-[32px] sm:min-h-0 px-2.5 py-1 sm:py-0.5 rounded-md font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                         outputViewMode === "result"
                           ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-2xs"
                           : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -1279,7 +1308,7 @@ export default function HumanTxtApp() {
                       type="button"
                       onClick={() => setOutputViewMode("diff")}
                       title="Compara palavras removidas e adicionadas em relação ao texto original"
-                      className={`px-2.5 py-0.5 rounded-md font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                      className={`min-h-[32px] sm:min-h-0 px-2.5 py-1 sm:py-0.5 rounded-md font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                         outputViewMode === "diff"
                           ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-2xs"
                           : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -1319,8 +1348,8 @@ export default function HumanTxtApp() {
                   setAfterSanitize(null);
                 }}
                 placeholder="Seu texto limpo, humanizado ou traduzido vai aparecer aqui, pronto para copiar ou baixar."
-                rows={12}
-                className="w-full bg-transparent text-[15px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-y leading-[1.7]"
+                rows={9}
+                className="w-full min-h-[210px] sm:min-h-[285px] bg-transparent text-base sm:text-[15px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-y leading-[1.7]"
               />
             )}
 
@@ -1363,7 +1392,7 @@ export default function HumanTxtApp() {
                         isTranslating ||
                         isProcessing
                       }
-                      className="h-9 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-xs text-[var(--text-primary)] disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                      className="h-10 sm:h-9 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-base sm:text-xs text-[var(--text-primary)] disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                     >
                       {TRANSLATION_LANGUAGES.map((lang) => (
                         <option key={lang.code} value={lang.code}>
@@ -1384,7 +1413,7 @@ export default function HumanTxtApp() {
                           ? "Traduz o resultado atual para o idioma selecionado"
                           : "Traduz diretamente o texto de entrada para o idioma selecionado"
                       }
-                      className="h-9 px-3 rounded-lg text-xs font-medium bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                      className="h-10 sm:h-9 px-3 rounded-lg text-xs font-medium bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                     >
                       {isTranslating && !isProcessing
                         ? "Traduzindo..."
@@ -1397,7 +1426,7 @@ export default function HumanTxtApp() {
                         !inputText.trim() || isTranslating || isProcessing
                       }
                       title="Humaniza o texto de entrada e traduz para o idioma selecionado em seguida"
-                      className="h-9 px-3 rounded-lg text-xs font-medium bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                      className="h-10 sm:h-9 px-3 rounded-lg text-xs font-medium bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                     >
                       {isTranslating && isProcessing
                         ? "Processando..."
@@ -1409,7 +1438,7 @@ export default function HumanTxtApp() {
                     <button
                       type="button"
                       onClick={() => setShowSettings(true)}
-                      className="h-9 px-3 rounded-lg text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] border border-dashed border-[var(--border-hairline)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                      className="h-10 sm:h-9 px-3 rounded-lg text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] border border-dashed border-[var(--border-hairline)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                     >
                       Conectar IA para traduzir
                     </button>
@@ -1426,7 +1455,7 @@ export default function HumanTxtApp() {
                   }
                   disabled={!outputText}
                   title="Baixar resultado em arquivo"
-                  className="h-9 px-3 rounded-lg text-xs font-medium bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  className="h-10 sm:h-9 px-3 rounded-lg text-xs font-medium bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
                   Baixar
                 </button>
@@ -1435,7 +1464,7 @@ export default function HumanTxtApp() {
                   type="button"
                   onClick={handleCopy}
                   disabled={!outputText}
-                  className="h-9 inline-flex items-center gap-2 px-3.5 rounded-lg text-xs font-medium bg-[var(--text-primary)] text-[var(--bg-page)] hover:opacity-90 disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  className="h-10 sm:h-9 inline-flex items-center gap-2 px-3.5 rounded-lg text-xs font-medium bg-[var(--text-primary)] text-[var(--bg-page)] hover:opacity-90 disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
                   {copied ? (
                     <>
