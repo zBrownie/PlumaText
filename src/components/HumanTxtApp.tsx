@@ -32,13 +32,16 @@ import {
   TargetTranslationLanguage,
   TRANSLATION_LANGUAGES,
 } from "@/lib/translator";
+import { buildXRaySegments, computeWordDiff } from "@/lib/textDiff";
 import { BrandLogo } from "@/components/BrandLogo";
 import { DiagnosticPanel } from "@/components/DiagnosticPanel";
+import { DiffView } from "@/components/DiffView";
 import { PwaInstallButton } from "@/components/PwaSupport";
 import {
   getProviderLabel,
   SettingsDrawer,
 } from "@/components/SettingsDrawer";
+import { XRayView } from "@/components/XRayView";
 
 const SAMPLE_PT =
   "No cenário atual\u200B, a inteligência artificial\u202Fdesempenha um papel crucial na transformação digital\u2014especialmente na produção de conteúdo.\u200C Vale ressaltar que\u202Fferramentas modernas permitem otimizar fluxos de trabalho; além disso, oferecem uma ampla gama de possibilidades. Em suma, não apenas aceleram a entrega, mas também elevam o padrão de qualidade\u2014tornando-se indispensáveis.";
@@ -168,6 +171,10 @@ export default function HumanTxtApp() {
   const [afterSanitize, setAfterSanitize] = useState<SanitizeResult | null>(
     null
   );
+  const [inputViewMode, setInputViewMode] = useState<"edit" | "xray">("edit");
+  const [outputViewMode, setOutputViewMode] = useState<"result" | "diff">(
+    "result"
+  );
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
@@ -210,6 +217,26 @@ export default function HumanTxtApp() {
   const liveAnalysis = useMemo(
     () => analyzeText(inputText, language === "auto" ? undefined : language),
     [inputText, language]
+  );
+
+  const xraySegments = useMemo(
+    () =>
+      inputViewMode === "xray"
+        ? buildXRaySegments(
+            inputText,
+            sanitizeOptions,
+            liveAnalysis.flaggedPatterns
+          )
+        : [],
+    [inputViewMode, inputText, sanitizeOptions, liveAnalysis.flaggedPatterns]
+  );
+
+  const diffTokens = useMemo(
+    () =>
+      outputViewMode === "diff" && outputText
+        ? computeWordDiff(inputText, outputText)
+        : [],
+    [outputViewMode, inputText, outputText]
   );
 
   async function handleHumanize() {
@@ -566,26 +593,63 @@ export default function HumanTxtApp() {
                 </div>
               </div>
 
-              {inputText.trim() && (
-                <span
-                  className={`text-xs font-medium px-2 py-0.5 rounded-md border tabular-nums ${getScoreTagClasses(
-                    liveAnalysis.aiProbability
-                  )}`}
-                >
-                  {liveAnalysis.aiProbability}% IA ·{" "}
-                  {getVerdictLabel(liveAnalysis.verdict)}
-                </span>
-              )}
+              <div className="flex items-center gap-2">
+                <div className="inline-flex rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-page)] p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setInputViewMode("edit")}
+                    className={`px-2 py-0.5 rounded-md font-medium transition-colors ${
+                      inputViewMode === "edit"
+                        ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    Editar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setInputViewMode("xray")}
+                    title="Inspeciona marcas invisíveis, homóglifos e clichês de IA diretamente no texto"
+                    className={`px-2 py-0.5 rounded-md font-medium transition-colors inline-flex items-center gap-1 ${
+                      inputViewMode === "xray"
+                        ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    <span>Raio-X</span>
+                    {liveSanitize.totalMarkersFound > 0 && (
+                      <span className="px-1 rounded bg-rose-500/15 text-rose-700 dark:text-rose-300 tabular-nums">
+                        {liveSanitize.totalMarkersFound}
+                      </span>
+                    )}
+                  </button>
+                </div>
+
+                {inputText.trim() && (
+                  <span
+                    className={`text-xs font-medium px-2 py-0.5 rounded-md border tabular-nums ${getScoreTagClasses(
+                      liveAnalysis.aiProbability
+                    )}`}
+                  >
+                    {liveAnalysis.aiProbability}% IA ·{" "}
+                    {getVerdictLabel(liveAnalysis.verdict)}
+                  </span>
+                )}
+              </div>
             </div>
 
-            <textarea
-              value={inputText}
-              onChange={(e) => setInputText(e.target.value)}
-              placeholder="Cole aqui o texto que você quer verificar, limpar ou humanizar..."
-              rows={11}
-              maxLength={50000}
-              className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-y leading-relaxed"
-            />
+            {inputViewMode === "xray" ? (
+              <XRayView segments={xraySegments} />
+            ) : (
+              <textarea
+                value={inputText}
+                onChange={(e) => setInputText(e.target.value)}
+                placeholder="Cole aqui o texto que você quer verificar, limpar ou humanizar..."
+                rows={11}
+                maxLength={50000}
+                className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-y leading-relaxed"
+              />
+            )}
 
             <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2 text-xs text-[var(--text-muted)] tabular-nums">
@@ -636,33 +700,67 @@ export default function HumanTxtApp() {
               <span className="text-xs font-semibold text-[var(--text-primary)]">
                 2. Resultado pronto
               </span>
-              {afterAnalysis ? (
-                <span
-                  className={`text-xs font-medium px-2 py-0.5 rounded-md border tabular-nums ${getScoreTagClasses(
-                    afterAnalysis.aiProbability
-                  )}`}
-                >
-                  {afterAnalysis.aiProbability}% IA ·{" "}
-                  {getVerdictLabel(afterAnalysis.verdict)}
-                </span>
-              ) : (
-                <span className="text-xs text-[var(--text-muted)]">
-                  Escolha uma ação ao lado
-                </span>
-              )}
+              <div className="flex items-center gap-2">
+                {outputText.trim() && (
+                  <div className="inline-flex rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-page)] p-0.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setOutputViewMode("result")}
+                      className={`px-2 py-0.5 rounded-md font-medium transition-colors ${
+                        outputViewMode === "result"
+                          ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs"
+                          : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      Resultado
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOutputViewMode("diff")}
+                      title="Compara palavras removidas e adicionadas em relação ao texto original"
+                      className={`px-2 py-0.5 rounded-md font-medium transition-colors ${
+                        outputViewMode === "diff"
+                          ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs"
+                          : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      Comparar (Diff)
+                    </button>
+                  </div>
+                )}
+
+                {afterAnalysis ? (
+                  <span
+                    className={`text-xs font-medium px-2 py-0.5 rounded-md border tabular-nums ${getScoreTagClasses(
+                      afterAnalysis.aiProbability
+                    )}`}
+                  >
+                    {afterAnalysis.aiProbability}% IA ·{" "}
+                    {getVerdictLabel(afterAnalysis.verdict)}
+                  </span>
+                ) : (
+                  <span className="text-xs text-[var(--text-muted)]">
+                    Escolha uma ação ao lado
+                  </span>
+                )}
+              </div>
             </div>
 
-            <textarea
-              value={outputText}
-              onChange={(e) => {
-                setOutputText(e.target.value);
-                setAfterAnalysis(null);
-                setAfterSanitize(null);
-              }}
-              placeholder="Seu texto limpo ou reescrito vai aparecer aqui, pronto para copiar."
-              rows={11}
-              className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-y leading-relaxed"
-            />
+            {outputViewMode === "diff" && outputText ? (
+              <DiffView tokens={diffTokens} />
+            ) : (
+              <textarea
+                value={outputText}
+                onChange={(e) => {
+                  setOutputText(e.target.value);
+                  setAfterAnalysis(null);
+                  setAfterSanitize(null);
+                }}
+                placeholder="Seu texto limpo ou reescrito vai aparecer aqui, pronto para copiar."
+                rows={11}
+                className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-y leading-relaxed"
+              />
+            )}
 
             <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
               {afterAnalysis ? (

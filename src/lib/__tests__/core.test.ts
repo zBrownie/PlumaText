@@ -22,6 +22,7 @@ import {
   validateOllamaUrl,
 } from "../llmClient";
 import { isTauriRuntime } from "../runtime";
+import { buildXRaySegments, computeWordDiff } from "../textDiff";
 import { buildTranslatePrompts } from "../translator";
 
 describe("sanitizeText", () => {
@@ -930,5 +931,62 @@ describe("invokeLLMStream", () => {
     }
   });
 });
+
+describe("textDiff (X-Ray & Word Diff)", () => {
+  it("buildXRaySegments locates invisible markers, homoglyphs, and clichés without losing characters", () => {
+    const input =
+      "Vale ressaltar que\u200B isso\u202Ffunciona\u2014t\u0435ste.";
+    const segments = buildXRaySegments(input, {}, [
+      {
+        phrase: "vale ressaltar",
+        count: 1,
+        severity: "high",
+        reason: "Clichê de IA",
+      },
+    ]);
+
+    assert.equal(segments.map((s) => s.text).join(""), input);
+
+    const markers = segments.filter((s) => s.type === "marker");
+    assert.equal(markers.length, 4);
+    assert.equal(markers[0].label, "ZWSP");
+    assert.equal(markers[0].codePoint, "U+200B");
+    assert.equal(markers[1].label, "NNBSP");
+    assert.equal(markers[2].label, "—");
+    assert.equal(markers[3].category, "homoglyph");
+    assert.equal(markers[3].label, "е→e");
+
+    const cliches = segments.filter((s) => s.type === "cliche");
+    assert.equal(cliches.length, 1);
+    assert.match(cliches[0].text, /Vale ressaltar/i);
+  });
+
+  it("computeWordDiff produces equal, removed, and added tokens and handles edge cases", () => {
+    assert.deepEqual(computeWordDiff("", ""), []);
+    assert.deepEqual(computeWordDiff("olá", ""), [
+      { type: "removed", value: "olá" },
+    ]);
+    assert.deepEqual(computeWordDiff("", "mundo"), [
+      { type: "added", value: "mundo" },
+    ]);
+    assert.deepEqual(computeWordDiff("texto igual", "texto igual"), [
+      { type: "equal", value: "texto igual" },
+    ]);
+
+    const diff = computeWordDiff(
+      "O sistema desempenha um papel crucial hoje.",
+      "O sistema faz muita diferença hoje."
+    );
+    assert.ok(diff.some((d) => d.type === "equal" && d.value.includes("O sistema")));
+    assert.ok(
+      diff.some((d) => d.type === "removed" && d.value.includes("desempenha"))
+    );
+    assert.ok(
+      diff.some((d) => d.type === "added" && d.value.includes("diferença"))
+    );
+    assert.ok(diff.some((d) => d.type === "equal" && d.value.includes("hoje.")));
+  });
+});
+
 
 
