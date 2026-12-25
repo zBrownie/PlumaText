@@ -3,6 +3,7 @@
 import React, {
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -34,6 +35,17 @@ import {
   TargetTranslationLanguage,
   TRANSLATION_LANGUAGES,
 } from "@/lib/translator";
+import { downloadTextFile, readSupportedFile } from "@/lib/fileUtils";
+import {
+  addHistoryEntry,
+  clearHistory,
+  deletePreset,
+  HistoryEntry,
+  loadHistory,
+  loadPresets,
+  savePreset,
+  StylePreset,
+} from "@/lib/historyPresets";
 import { buildXRaySegments, computeWordDiff } from "@/lib/textDiff";
 import { BrandLogo } from "@/components/BrandLogo";
 import { DiagnosticPanel } from "@/components/DiagnosticPanel";
@@ -179,6 +191,13 @@ export default function HumanTxtApp() {
   );
   const [showGlossary, setShowGlossary] = useState<boolean>(false);
   const [protectedTermsInput, setProtectedTermsInput] = useState<string>("");
+  const [preserveMarkdown, setPreserveMarkdown] = useState<boolean>(true);
+  const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory());
+  const [showHistory, setShowHistory] = useState<boolean>(false);
+  const [presets, setPresets] = useState<StylePreset[]>(() => loadPresets());
+  const [presetNameInput, setPresetNameInput] = useState<string>("");
+  const [isDraggingFile, setIsDraggingFile] = useState<boolean>(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [piiPrompt, setPiiPrompt] = useState<{
     action: "humanize" | "translate" | "humanizeAndTranslate";
     matches: PIIMatch[];
@@ -276,12 +295,25 @@ export default function HumanTxtApp() {
         ollamaUrl: ollamaUrl.trim() || undefined,
         sanitizeOptions,
         protectedTerms,
+        preserveMarkdown,
         onChunk: (chunk) => setOutputText((prev) => prev + chunk),
       });
 
       setOutputText(data.humanizedText);
       setAfterAnalysis(data.afterAnalysis);
       setAfterSanitize(data.afterSanitize);
+      setHistory(
+        addHistoryEntry({
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          timestamp: Date.now(),
+          inputPreview: textToSend.trim().slice(0, 80),
+          inputText: textToSend,
+          outputText: data.humanizedText,
+          mode: "humanize",
+          aiBefore: data.beforeAnalysis.aiProbability,
+          aiAfter: data.afterAnalysis.aiProbability,
+        })
+      );
       if (data.fallbackReason) {
         setFallbackNotice(data.fallbackReason);
       }
@@ -312,8 +344,22 @@ export default function HumanTxtApp() {
     const cleaned = liveSanitize.cleanedText;
     setOutputText(cleaned);
     setAfterSanitize(sanitizeText(cleaned, sanitizeOptions));
-    setAfterAnalysis(
-      analyzeText(cleaned, language === "auto" ? undefined : language)
+    const cleanedAnalysis = analyzeText(
+      cleaned,
+      language === "auto" ? undefined : language
+    );
+    setAfterAnalysis(cleanedAnalysis);
+    setHistory(
+      addHistoryEntry({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        timestamp: Date.now(),
+        inputPreview: inputText.trim().slice(0, 80),
+        inputText,
+        outputText: cleaned,
+        mode: "clean",
+        aiBefore: liveAnalysis.aiProbability,
+        aiAfter: cleanedAnalysis.aiProbability,
+      })
     );
   }
 
@@ -355,6 +401,18 @@ export default function HumanTxtApp() {
       setOutputText(data.translatedText);
       setAfterSanitize(data.afterSanitize);
       setAfterAnalysis(data.afterAnalysis);
+      setHistory(
+        addHistoryEntry({
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          timestamp: Date.now(),
+          inputPreview: sourceText.trim().slice(0, 80),
+          inputText: sourceText,
+          outputText: data.translatedText,
+          mode: "translate",
+          aiBefore: liveAnalysis.aiProbability,
+          aiAfter: data.afterAnalysis?.aiProbability ?? null,
+        })
+      );
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Erro inesperado ao traduzir"
@@ -398,6 +456,7 @@ export default function HumanTxtApp() {
         ollamaUrl: ollamaUrl.trim() || undefined,
         sanitizeOptions,
         protectedTerms,
+        preserveMarkdown,
         targetLanguage: targetLang,
         onChunk: (chunk) => setOutputText((prev) => prev + chunk),
       });
@@ -405,6 +464,18 @@ export default function HumanTxtApp() {
       setOutputText(data.translatedText);
       setAfterSanitize(data.afterSanitize);
       setAfterAnalysis(data.afterAnalysis);
+      setHistory(
+        addHistoryEntry({
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          timestamp: Date.now(),
+          inputPreview: textToSend.trim().slice(0, 80),
+          inputText: textToSend,
+          outputText: data.translatedText,
+          mode: "humanizeAndTranslate",
+          aiBefore: data.beforeAnalysis.aiProbability,
+          aiAfter: data.afterAnalysis?.aiProbability ?? null,
+        })
+      );
       if (data.fallbackReason) {
         setFallbackNotice(data.fallbackReason);
       }
@@ -463,6 +534,43 @@ export default function HumanTxtApp() {
     }
   }
 
+  async function handleFileImport(file: File) {
+    setErrorMsg(null);
+    try {
+      const content = await readSupportedFile(file);
+      setInputText(content);
+      setOutputText("");
+      setAfterAnalysis(null);
+      setAfterSanitize(null);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Erro ao importar arquivo."
+      );
+    }
+  }
+
+  function handleSavePreset() {
+    const name = presetNameInput.trim();
+    if (!name) return;
+    const next = savePreset({
+      id: `${Date.now()}`,
+      name,
+      tone,
+      intensity,
+      protectedTerms,
+    });
+    setPresets(next);
+    setPresetNameInput("");
+  }
+
+  function handleApplyPreset(presetId: string) {
+    const found = presets.find((p) => p.id === presetId);
+    if (!found) return;
+    setTone(found.tone);
+    setIntensity(found.intensity);
+    setProtectedTermsInput(found.protectedTerms.join(", "));
+  }
+
   const isDesktop = isClient && isTauriRuntime();
   const activeProviderLabel = !isClient
     ? "Modo offline"
@@ -477,6 +585,23 @@ export default function HumanTxtApp() {
 
           <div className="flex items-center gap-2">
             <PwaInstallButton />
+            <button
+              type="button"
+              onClick={() => setShowHistory((v) => !v)}
+              aria-expanded={showHistory}
+              className={`h-9 inline-flex items-center gap-1.5 px-3 rounded-lg text-xs font-medium border transition-[colors,transform] duration-150 active:scale-[0.98] ${
+                showHistory
+                  ? "bg-[var(--text-primary)] text-[var(--bg-page)] border-transparent"
+                  : "bg-[var(--bg-card)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)]"
+              }`}
+            >
+              <span>Histórico</span>
+              {isClient && history.length > 0 && (
+                <span className="px-1.5 py-0.2 rounded bg-[var(--bg-raised)] text-[var(--text-primary)] tabular-nums text-[11px]">
+                  {history.length}
+                </span>
+              )}
+            </button>
             <button
               type="button"
               onClick={() => setShowSettings((v) => !v)}
@@ -565,6 +690,8 @@ export default function HumanTxtApp() {
             onOllamaUrlChange={setOllamaUrl}
             sanitizeOptions={sanitizeOptions}
             onSanitizeOptionsChange={setSanitizeOptions}
+            preserveMarkdown={preserveMarkdown}
+            onPreserveMarkdownChange={setPreserveMarkdown}
           />
         )}
       </header>
@@ -619,20 +746,42 @@ export default function HumanTxtApp() {
               </option>
               <option value="pt">Português</option>
               <option value="en">Inglês</option>
+              <option value="es">Espanhol</option>
             </select>
+
+            {presets.length > 0 && (
+              <select
+                aria-label="Presets de estilo"
+                defaultValue=""
+                onChange={(e) => {
+                  if (e.target.value) handleApplyPreset(e.target.value);
+                  e.target.value = "";
+                }}
+                className="h-8 bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-xs text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              >
+                <option value="" disabled>
+                  Aplicar preset...
+                </option>
+                {presets.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            )}
 
             <button
               type="button"
               onClick={() => setShowGlossary((v) => !v)}
               aria-expanded={showGlossary}
-              title="Defina termos, marcas ou códigos que não devem ser alterados nem traduzidos"
+              title="Defina termos protegidos e salve presets de estilo"
               className={`h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg text-xs border transition-colors ${
                 showGlossary || protectedTerms.length > 0
                   ? "bg-[var(--bg-raised)] border-[var(--accent)]/40 text-[var(--text-primary)]"
                   : "bg-[var(--bg-card)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               }`}
             >
-              <span>Termos protegidos</span>
+              <span>Termos & Presets</span>
               {protectedTerms.length > 0 && (
                 <span className="px-1 rounded bg-[var(--accent)]/15 text-[var(--accent)] font-medium tabular-nums">
                   {protectedTerms.length}
@@ -642,22 +791,122 @@ export default function HumanTxtApp() {
           </div>
         </div>
 
+        {showHistory && (
+          <div className="bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-xl p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[var(--text-primary)]">
+                Histórico recente (últimos 15)
+              </span>
+              {history.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearHistory();
+                    setHistory([]);
+                  }}
+                  className="text-xs text-[var(--text-muted)] hover:text-red-600 dark:hover:text-red-400 transition-colors"
+                >
+                  Limpar histórico
+                </button>
+              )}
+            </div>
+            {history.length === 0 ? (
+              <p className="text-xs text-[var(--text-muted)]">
+                Nenhuma execução salva ainda.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-56 overflow-y-auto">
+                {history.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setInputText(item.inputText);
+                      setOutputText(item.outputText);
+                      setShowHistory(false);
+                    }}
+                    className="text-left p-2.5 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)] hover:bg-[var(--bg-raised)] transition-colors space-y-1"
+                  >
+                    <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)] tabular-nums">
+                      <span className="uppercase font-medium">{item.mode}</span>
+                      <span>
+                        {item.aiBefore}% → {item.aiAfter ?? "—"}%
+                      </span>
+                    </div>
+                    <p className="text-xs text-[var(--text-primary)] truncate">
+                      {item.inputPreview || "(vazio)"}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {showGlossary && (
-          <div className="bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-xl p-3 flex flex-col sm:flex-row sm:items-center gap-2.5">
-            <label
-              htmlFor="pluma-glossary"
-              className="text-xs font-medium text-[var(--text-secondary)] shrink-0"
-            >
-              Glossário (separado por vírgula):
-            </label>
-            <input
-              id="pluma-glossary"
-              type="text"
-              value={protectedTermsInput}
-              onChange={(e) => setProtectedTermsInput(e.target.value)}
-              placeholder="Ex.: Pluma, Next.js, API, LGPD"
-              className="flex-1 h-8 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-            />
+          <div className="bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-xl p-3.5 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+              <label
+                htmlFor="pluma-glossary"
+                className="text-xs font-medium text-[var(--text-secondary)] shrink-0"
+              >
+                Termos protegidos (vírgula):
+              </label>
+              <input
+                id="pluma-glossary"
+                type="text"
+                value={protectedTermsInput}
+                onChange={(e) => setProtectedTermsInput(e.target.value)}
+                placeholder="Ex.: Pluma, Next.js, API, LGPD"
+                className="flex-1 h-8 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              />
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-[var(--border-hairline)]">
+              <div className="flex items-center gap-2 flex-1">
+                <input
+                  type="text"
+                  value={presetNameInput}
+                  onChange={(e) => setPresetNameInput(e.target.value)}
+                  placeholder="Nome do preset (ex: Blog Casual)"
+                  className="h-8 flex-1 sm:max-w-xs bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                />
+                <button
+                  type="button"
+                  onClick={handleSavePreset}
+                  disabled={!presetNameInput.trim()}
+                  className="h-8 px-3 rounded-lg text-xs font-medium bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] disabled:opacity-40 hover:opacity-90 transition-opacity"
+                >
+                  Salvar preset
+                </button>
+              </div>
+              {presets.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {presets.map((p) => (
+                    <span
+                      key={p.id}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--bg-page)] border border-[var(--border-hairline)] text-[11px] text-[var(--text-secondary)]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleApplyPreset(p.id)}
+                        className="hover:text-[var(--text-primary)]"
+                      >
+                        {p.name}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPresets(deletePreset(p.id))}
+                        aria-label={`Remover preset ${p.name}`}
+                        className="text-[var(--text-muted)] hover:text-red-600"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -713,13 +962,49 @@ export default function HumanTxtApp() {
         {/* Dual Editorial Panes */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {/* Input Pane */}
-          <section className="bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-2xl p-5 flex flex-col gap-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-none">
+          <section
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDraggingFile(true);
+            }}
+            onDragLeave={() => setIsDraggingFile(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDraggingFile(false);
+              const file = e.dataTransfer.files?.[0];
+              if (file) void handleFileImport(file);
+            }}
+            className={`bg-[var(--bg-card)] border rounded-2xl p-5 flex flex-col gap-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-none transition-colors ${
+              isDraggingFile
+                ? "border-[var(--accent)] bg-[var(--accent)]/5"
+                : "border-[var(--border-hairline)]"
+            }`}
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".txt,.md,.docx"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void handleFileImport(file);
+                e.target.value = "";
+              }}
+            />
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-semibold text-[var(--text-primary)]">
                   1. Seu texto
                 </span>
                 <div className="flex items-center gap-1 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    title="Importar arquivo .txt, .md ou .docx (ou arraste aqui)"
+                    className="px-1.5 py-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-colors"
+                  >
+                    Importar
+                  </button>
                   <button
                     type="button"
                     onClick={() => setInputText(SAMPLE_PT)}
@@ -1013,6 +1298,21 @@ export default function HumanTxtApp() {
                     </button>
                   )
                 )}
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadTextFile(
+                      outputText,
+                      preserveMarkdown ? "pluma-resultado.md" : "pluma-resultado.txt"
+                    )
+                  }
+                  disabled={!outputText}
+                  title="Baixar resultado em arquivo"
+                  className="h-9 px-3 rounded-lg text-xs font-medium bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:opacity-90 disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98]"
+                >
+                  Baixar
+                </button>
 
                 <button
                   type="button"

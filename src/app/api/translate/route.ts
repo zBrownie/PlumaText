@@ -114,7 +114,9 @@ export async function POST(request: NextRequest) {
             const afterSanitize = sanitizeText(translatedRaw, sanitizeOptions);
             const translatedText = afterSanitize.cleanedText;
             const afterAnalysis =
-              targetLanguage === "pt" || targetLanguage === "en"
+              targetLanguage === "pt" ||
+              targetLanguage === "en" ||
+              targetLanguage === "es"
                 ? analyzeText(translatedText, targetLanguage)
                 : null;
 
@@ -166,7 +168,9 @@ export async function POST(request: NextRequest) {
     const afterSanitize = sanitizeText(translatedRaw, sanitizeOptions);
     const translatedText = afterSanitize.cleanedText;
     const afterAnalysis =
-      targetLanguage === "pt" || targetLanguage === "en"
+      targetLanguage === "pt" ||
+      targetLanguage === "en" ||
+      targetLanguage === "es"
         ? analyzeText(translatedText, targetLanguage)
         : null;
 

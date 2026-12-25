@@ -29,6 +29,12 @@ const EN_FILLER_INTROS: Array<[RegExp, string]> = [
   [/\b[Nn]eedless to say,\s*/g, ""],
 ];
 
+const ES_FILLER_INTROS: Array<[RegExp, string]> = [
+  [/\b[Cc]abe destacar que\s+/g, ""],
+  [/\b[Ee]s importante (?:destacar|señalar) que\s+/g, ""],
+  [/\b[Ee]s fundamental (?:destacar|señalar|recordar) que\s+/g, ""],
+];
+
 const PT_TONE_CONNECTORS: Record<HumanizeTone, Array<[RegExp, string]>> = {
   casual: [
     [/\b[Ee]m suma,\s*/g, "No fim das contas, "],
@@ -169,6 +175,76 @@ const EN_TONE_CLICHES: Record<HumanizeTone, Array<[RegExp, string]>> = {
   ],
 };
 
+const ES_TONE_CONNECTORS: Record<HumanizeTone, Array<[RegExp, string]>> = {
+  casual: [
+    [/\b[Ee]n resumen,\s*/g, "Al final, "],
+    [/\b[Ee]n conclusión,\s*/g, "En pocas palabras, "],
+    [/\b[Ee]n última instancia,\s*/g, "Pensándolo bien, "],
+    [/\b[Ee]n este contexto,\s*/g, "En esa línea, "],
+    [/\b[Aa]nte este panorama,\s*/g, "Con esto, "],
+    [/\b[Ee]n el panorama actual,\s*/g, "Hoy en día, "],
+    [/\b[Aa]demás,\s*/g, "Y hay más: "],
+    [/\b[Pp]or otro lado,\s*/g, "Por otra parte, "],
+  ],
+  professional: [
+    [/\b[Ee]n resumen,\s*/g, "En síntesis, "],
+    [/\b[Ee]n conclusión,\s*/g, "En resumen, "],
+    [/\b[Ee]n última instancia,\s*/g, "En la práctica, "],
+    [/\b[Ee]n este contexto,\s*/g, "Al respecto, "],
+    [/\b[Aa]nte este panorama,\s*/g, "Con esto, "],
+    [/\b[Ee]n el panorama actual,\s*/g, "Actualmente, "],
+    [/\b[Aa]demás,\s*/g, "Además, "],
+    [/\b[Pp]or otro lado,\s*/g, "Por otro lado, "],
+  ],
+  academic: [
+    [/\b[Ee]n resumen,\s*/g, "En síntesis, "],
+    [/\b[Ee]n conclusión,\s*/g, "En conclusión, "],
+    [/\b[Ee]n última instancia,\s*/g, "Por último, "],
+    [/\b[Ee]n este contexto,\s*/g, "Desde esta perspectiva, "],
+    [/\b[Aa]nte este panorama,\s*/g, "Considerando este marco, "],
+    [/\b[Ee]n el panorama actual,\s*/g, "En la coyuntura actual, "],
+    [/\b[Aa]demás,\s*/g, "Adicionalmente, "],
+    [/\b[Pp]or otro lado,\s*/g, "En contraste, "],
+  ],
+  natural: [
+    [/\b[Ee]n resumen,\s*/g, "Resumiendo, "],
+    [/\b[Ee]n conclusión,\s*/g, "Al final, "],
+    [/\b[Ee]n última instancia,\s*/g, "En el fondo, "],
+    [/\b[Ee]n este contexto,\s*/g, "En esa línea, "],
+    [/\b[Aa]nte este panorama,\s*/g, "Con esto, "],
+    [/\b[Ee]n el panorama actual,\s*/g, "Hoy en día, "],
+    [/\b[Aa]demás,\s*/g, "Aparte de eso, "],
+    [/\b[Pp]or otro lado,\s*/g, "Por otra parte, "],
+  ],
+};
+
+const ES_TONE_CLICHES: Record<HumanizeTone, Array<[RegExp, string]>> = {
+  casual: [
+    [/\bdesempeña un papel (?:crucial|fundamental|vital|clave)\b/gi, "marca una gran diferencia"],
+    [/\buna amplia gama de\b/gi, "varios"],
+    [/\bvasta gama de\b/gi, "muchos"],
+    [/\bprofundizar\b/gi, "ver más de cerca"],
+  ],
+  natural: [
+    [/\bdesempeña un papel (?:crucial|fundamental|vital|clave)\b/gi, "marca una gran diferencia"],
+    [/\buna amplia gama de\b/gi, "varios"],
+    [/\bvasta gama de\b/gi, "muchos"],
+    [/\bprofundizar\b/gi, "ver más de cerca"],
+  ],
+  professional: [
+    [/\bdesempeña un papel (?:crucial|fundamental|vital|clave)\b/gi, "tiene un rol clave"],
+    [/\buna amplia gama de\b/gi, "diversos"],
+    [/\bvasta gama de\b/gi, "varios"],
+    [/\bprofundizar\b/gi, "analizar a fondo"],
+  ],
+  academic: [
+    [/\bdesempeña un papel (?:crucial|fundamental|vital|clave)\b/gi, "ejerce una función relevante"],
+    [/\buna amplia gama de\b/gi, "un amplio conjunto de"],
+    [/\bvasta gama de\b/gi, "un amplio espectro de"],
+    [/\bprofundizar\b/gi, "examinar en detalle"],
+  ],
+};
+
 function varySentenceLength(
   text: string,
   language: SupportedLanguage
@@ -179,6 +255,8 @@ function varySentenceLength(
   // Split comma-joined transitional clauses into separate sentences
   if (language === "pt") {
     out = out.replace(/,\s+(além disso|por outro lado)\b/gi, ". $1");
+  } else if (language === "es") {
+    out = out.replace(/,\s+(además|por otro lado|sin embargo)\b/gi, ". $1");
   } else {
     out = out.replace(
       /,\s+(moreover|furthermore|additionally|however)\b/gi,
@@ -186,9 +264,11 @@ function varySentenceLength(
     );
   }
 
-  // Split very long compound sentences (> 22 words) on ", mas " / ", but "
-  const splitToken = language === "pt" ? ", mas " : ", but ";
-  const replacementToken = language === "pt" ? ". Mas " : ". But ";
+  // Split very long compound sentences (> 22 words) on ", mas " / ", pero " / ", but "
+  const splitToken =
+    language === "pt" ? ", mas " : language === "es" ? ", pero " : ", but ";
+  const replacementToken =
+    language === "pt" ? ". Mas " : language === "es" ? ". Pero " : ". But ";
   out = out
     .split(/([.!?]\s+|\n+)/)
     .map((segment) => {
@@ -441,7 +521,8 @@ export function humanizeLocally(
   sanitizeOptions?: SanitizeOptions,
   tone: HumanizeTone = "natural",
   intensity: HumanizeIntensity = "balanced",
-  protectedTerms: string[] = []
+  protectedTerms: string[] = [],
+  preserveMarkdown = false
 ): string {
   const sanitized = sanitizeText(text, sanitizeOptions).cleanedText;
   const { protectedText, restore } = protectTerms(
@@ -451,7 +532,12 @@ export function humanizeLocally(
   );
   let result = protectedText;
 
-  const fillerRules = language === "pt" ? PT_FILLER_INTROS : EN_FILLER_INTROS;
+  const fillerRules =
+    language === "pt"
+      ? PT_FILLER_INTROS
+      : language === "es"
+        ? ES_FILLER_INTROS
+        : EN_FILLER_INTROS;
   for (const [pattern, replacement] of fillerRules) {
     result = result.replace(pattern, replacement);
   }
@@ -464,17 +550,25 @@ export function humanizeLocally(
     const connectorRules =
       language === "pt"
         ? PT_TONE_CONNECTORS[tone]
-        : EN_TONE_CONNECTORS[tone];
+        : language === "es"
+          ? ES_TONE_CONNECTORS[tone]
+          : EN_TONE_CONNECTORS[tone];
     const clicheRules =
-      language === "pt" ? PT_TONE_CLICHES[tone] : EN_TONE_CLICHES[tone];
+      language === "pt"
+        ? PT_TONE_CLICHES[tone]
+        : language === "es"
+          ? ES_TONE_CLICHES[tone]
+          : EN_TONE_CLICHES[tone];
 
     for (const [pattern, replacement] of [...connectorRules, ...clicheRules]) {
       result = result.replace(pattern, replacement);
     }
   }
 
-  // Strip bold-lead bullet formatting like "- **Title:** body" -> "- Title: body"
-  result = result.replace(/^(\s*[-*•]\s+)\*\*([^*]+)\*\*/gm, "$1$2");
+  // Strip bold-lead bullet formatting like "- **Title:** body" -> "- Title: body" unless preserveMarkdown is enabled
+  if (!preserveMarkdown) {
+    result = result.replace(/^(\s*[-*•]\s+)\*\*([^*]+)\*\*/gm, "$1$2");
+  }
 
   result = result.replace(/ {2,}/g, " ");
   result = capitalizeSentenceStarts(result.trim());
@@ -489,7 +583,11 @@ export function buildHumanizePrompts(
   protectedTerms: string[] = []
 ): { systemPrompt: string; userPrompt: string } {
   const langLabel =
-    language === "pt" ? "Brazilian Portuguese (PT-BR)" : "English";
+    language === "pt"
+      ? "Brazilian Portuguese (PT-BR)"
+      : language === "es"
+        ? "Spanish"
+        : "English";
 
   const toneInstruction: Record<HumanizeTone, string> = {
     natural: "natural, clear, human-written prose without robotic stiffness",

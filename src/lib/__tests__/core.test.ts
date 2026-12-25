@@ -27,6 +27,16 @@ import {
   testProviderConnection,
   validateOllamaUrl,
 } from "../llmClient";
+import { deflateRawSync } from "node:zlib";
+import { extractTextFromDocxBuffer } from "../fileUtils";
+import {
+  addHistoryEntry,
+  clearHistory,
+  deletePreset,
+  loadHistory,
+  loadPresets,
+  savePreset,
+} from "../historyPresets";
 import { isTauriRuntime } from "../runtime";
 import { buildXRaySegments, computeWordDiff } from "../textDiff";
 import { buildTranslatePrompts } from "../translator";
@@ -1062,6 +1072,149 @@ describe("protected glossary & 1-click pattern fixes", () => {
     assert.ok(en.updatedText.includes("proof of"));
   });
 });
+
+describe("Onda 3: Spanish support, preserveMarkdown, DOCX import, history & presets", () => {
+  it("detects Spanish, scores Spanish AI clichés, and humanizes Spanish locally", () => {
+    const esAi =
+      "En este contexto, la inteligencia artificial desempeña un papel crucial en la sociedad. Cabe destacar que ofrece una amplia gama de beneficios. En resumen, es fundamental destacar su impacto.";
+    const esHuman =
+      "Ayer fui al mercado por la tarde y compré fruta fresca para la cena. Llovía mucho pero llegué bien a casa.";
+
+    assert.equal(detectLanguage(esAi), "es");
+    assert.equal(detectLanguage(esHuman), "es");
+
+    const aiRes = analyzeText(esAi, "es");
+    const humanRes = analyzeText(esHuman, "es");
+    assert.ok(aiRes.aiProbability > humanRes.aiProbability);
+    assert.ok(aiRes.flaggedPatterns.length > 0);
+
+    const out = humanizeLocally(esAi, "es", {}, "casual", "balanced");
+    assert.ok(!/cabe destacar/i.test(out));
+    assert.ok(!/desempeña un papel crucial/i.test(out));
+  });
+
+  it("respects preserveMarkdown option in humanizeLocally", () => {
+    const md = "- **Título:** Vale ressaltar que isso funciona.";
+    const kept = humanizeLocally(md, "pt", {}, "natural", "balanced", [], true);
+    const stripped = humanizeLocally(
+      md,
+      "pt",
+      {},
+      "natural",
+      "balanced",
+      [],
+      false
+    );
+
+    assert.ok(kept.includes("**Título:**"));
+    assert.ok(!stripped.includes("**Título:**"));
+    assert.ok(stripped.includes("Título:"));
+  });
+
+  it("extracts paragraph text from a minimal valid DOCX ZIP buffer", async () => {
+    const xml =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      "<w:document><w:body>" +
+      "<w:p><w:r><w:t>Primer párrafo.</w:t></w:r></w:p>" +
+      "<w:p><w:r><w:t>Segundo </w:t></w:r><w:r><w:t>párrafo &amp; más.</w:t></w:r></w:p>" +
+      "</w:body></w:document>";
+
+    const fileName = Buffer.from("word/document.xml", "utf8");
+    const compressed = deflateRawSync(Buffer.from(xml, "utf8"));
+
+    // Local file header (30 bytes + filename)
+    const lfh = Buffer.alloc(30 + fileName.length);
+    lfh.writeUInt32LE(0x04034b50, 0);
+    lfh.writeUInt16LE(20, 4); // version
+    lfh.writeUInt16LE(0, 6); // flags
+    lfh.writeUInt16LE(8, 8); // deflate
+    lfh.writeUInt32LE(compressed.length, 18);
+    lfh.writeUInt32LE(Buffer.byteLength(xml, "utf8"), 22);
+    lfh.writeUInt16LE(fileName.length, 26);
+    fileName.copy(lfh, 30);
+
+    // Central directory header (46 bytes + filename)
+    const cdh = Buffer.alloc(46 + fileName.length);
+    cdh.writeUInt32LE(0x02014b50, 0);
+    cdh.writeUInt16LE(20, 4);
+    cdh.writeUInt16LE(20, 6);
+    cdh.writeUInt16LE(8, 10); // deflate
+    cdh.writeUInt32LE(compressed.length, 20);
+    cdh.writeUInt32LE(Buffer.byteLength(xml, "utf8"), 24);
+    cdh.writeUInt16LE(fileName.length, 28);
+    cdh.writeUInt32LE(0, 42); // offset of LFH
+    fileName.copy(cdh, 46);
+
+    const cdOffset = lfh.length + compressed.length;
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(1, 8);
+    eocd.writeUInt16LE(1, 10);
+    eocd.writeUInt32LE(cdh.length, 12);
+    eocd.writeUInt32LE(cdOffset, 16);
+
+    const zipBuf = Buffer.concat([lfh, compressed, cdh, eocd]);
+    const ab = zipBuf.buffer.slice(
+      zipBuf.byteOffset,
+      zipBuf.byteOffset + zipBuf.byteLength
+    );
+
+    const extracted = await extractTextFromDocxBuffer(ab);
+    assert.equal(extracted, "Primer párrafo.\n\nSegundo párrafo & más.");
+  });
+
+  it("caps history at 15 items, clears history, and manages custom presets", () => {
+    const store = new Map<string, string>();
+    const mockStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+    };
+
+    for (let i = 1; i <= 18; i++) {
+      addHistoryEntry(
+        {
+          id: `h-${i}`,
+          timestamp: i * 1000,
+          inputPreview: `Texto ${i}`,
+          inputText: `Texto completo ${i}`,
+          outputText: `Saída ${i}`,
+          mode: "humanize",
+          aiBefore: 70,
+          aiAfter: 20,
+        },
+        mockStorage
+      );
+    }
+
+    const hist = loadHistory(mockStorage);
+    assert.equal(hist.length, 15);
+    assert.equal(hist[0].id, "h-18");
+    assert.equal(hist[14].id, "h-4");
+
+    clearHistory(mockStorage);
+    assert.equal(loadHistory(mockStorage).length, 0);
+
+    savePreset(
+      {
+        id: "p-1",
+        name: "Blog Técnico",
+        tone: "casual",
+        intensity: "balanced",
+        protectedTerms: ["Pluma", "Next.js"],
+      },
+      mockStorage
+    );
+    assert.equal(loadPresets(mockStorage).length, 1);
+    deletePreset("p-1", mockStorage);
+    assert.equal(loadPresets(mockStorage).length, 0);
+  });
+});
+
 
 
 

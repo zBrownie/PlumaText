@@ -26,6 +26,7 @@ interface HumanizeRequestBody {
   ollamaUrl?: string;
   sanitizeOptions?: SanitizeOptions;
   protectedTerms?: string[];
+  preserveMarkdown?: boolean;
   stream?: boolean;
 }
 
@@ -57,6 +58,7 @@ export async function POST(request: NextRequest) {
     const protectedTerms: string[] = Array.isArray(body.protectedTerms)
       ? body.protectedTerms
       : [];
+    const preserveMarkdown = Boolean(body.preserveMarkdown);
 
     if (requestedProvider === "ollama") {
       return NextResponse.json(
@@ -107,7 +109,8 @@ export async function POST(request: NextRequest) {
                 sanitizeOptions,
                 tone,
                 intensity,
-                protectedTerms
+                protectedTerms,
+                preserveMarkdown
               );
               sendEvent({ type: "chunk", text: streamedText });
             } else {
@@ -140,7 +143,8 @@ export async function POST(request: NextRequest) {
                   sanitizeOptions,
                   tone,
                   intensity,
-                  protectedTerms
+                  protectedTerms,
+                  preserveMarkdown
                 );
                 sendEvent({ type: "chunk", text: streamedText });
               }
@@ -192,7 +196,8 @@ export async function POST(request: NextRequest) {
         sanitizeOptions,
         tone,
         intensity,
-        protectedTerms
+        protectedTerms,
+        preserveMarkdown
       );
     } else {
       try {
@@ -219,7 +224,8 @@ export async function POST(request: NextRequest) {
           sanitizeOptions,
           tone,
           intensity,
-          protectedTerms
+          protectedTerms,
+          preserveMarkdown
         );
       }
     }

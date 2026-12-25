@@ -20,6 +20,8 @@ interface SettingsDrawerProps {
   onOllamaUrlChange: (url: string) => void;
   sanitizeOptions: SanitizeOptions;
   onSanitizeOptionsChange: React.Dispatch<React.SetStateAction<SanitizeOptions>>;
+  preserveMarkdown: boolean;
+  onPreserveMarkdownChange: (preserve: boolean) => void;
 }
 
 const SANITIZE_TOGGLES: Array<{
@@ -88,6 +90,8 @@ export function SettingsDrawer({
   onOllamaUrlChange,
   sanitizeOptions,
   onSanitizeOptionsChange,
+  preserveMarkdown,
+  onPreserveMarkdownChange,
 }: SettingsDrawerProps) {
   const [showAdvancedSanitize, setShowAdvancedSanitize] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
@@ -417,6 +421,22 @@ export function SettingsDrawer({
                   </div>
                 </label>
               ))}
+              <label className="flex items-start gap-2.5 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg p-2.5 cursor-pointer hover:bg-[var(--bg-raised)] transition-colors duration-150">
+                <input
+                  type="checkbox"
+                  checked={preserveMarkdown}
+                  onChange={(e) => onPreserveMarkdownChange(e.target.checked)}
+                  className="mt-0.5 accent-[var(--accent)]"
+                />
+                <div>
+                  <div className="font-medium text-[var(--text-primary)]">
+                    Preservar Markdown
+                  </div>
+                  <div className="text-[11px] text-[var(--text-muted)]">
+                    Mantém **negrito** em listas durante a humanização local
+                  </div>
+                </div>
+              </label>
             </div>
           )}
         </div>

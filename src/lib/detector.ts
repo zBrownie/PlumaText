@@ -1,6 +1,6 @@
 import { sanitizeText } from "./sanitizer";
 
-export type SupportedLanguage = "pt" | "en";
+export type SupportedLanguage = "pt" | "en" | "es";
 
 export interface FlaggedPattern {
   phrase: string;
@@ -173,9 +173,81 @@ const EN_CLICHES: ClicheRule[] = [
   },
 ];
 
+const ES_CLICHES: ClicheRule[] = [
+  {
+    pattern: /\bcabe destacar\b/gi,
+    label: "cabe destacar",
+    weight: 10,
+    severity: "high",
+    reason: "Transición cliché muy frecuente en respuestas de LLMs en español.",
+  },
+  {
+    pattern: /\b(?:en resumen|en última instancia|en conclusión)\b/gi,
+    label: "en resumen / en conclusión",
+    weight: 9,
+    severity: "high",
+    reason: "Fórmula conclusiva típica de modelos como ChatGPT y Claude.",
+  },
+  {
+    pattern: /\bdesempeña un papel (?:crucial|fundamental|vital|clave)\b/gi,
+    label: "desempeña un papel crucial/fundamental",
+    weight: 12,
+    severity: "high",
+    reason: "Traducción literal de expresión clásica de IA ('plays a crucial role').",
+  },
+  {
+    pattern: /\b(?:en este contexto|ante este panorama|en el panorama actual)\b/gi,
+    label: "en este contexto / panorama actual",
+    weight: 8,
+    severity: "medium",
+    reason: "Apertura de párrafo estandarizada por modelos de lenguaje.",
+  },
+  {
+    pattern: /\b(?:es fundamental|es imprescindible|es crucial|es importante destacar)\b/gi,
+    label: "es fundamental / crucial destacar",
+    weight: 7,
+    severity: "medium",
+    reason: "Énfasis retórico recurrente en textos generados por IA.",
+  },
+  {
+    pattern: /\b(?:además|sin embargo|por otro lado|por lo tanto)\b/gi,
+    label: "conectores formales en exceso",
+    weight: 3,
+    severity: "low",
+    reason: "El uso repetitivo de conectores formales crea una cadencia artificial.",
+  },
+  {
+    pattern: /\bno solo\b[^.!?]{3,60}\bsino también\b/gi,
+    label: "no solo ..., sino también",
+    weight: 8,
+    severity: "medium",
+    reason: "Estructura paralela muy favorecida por Claude y GPT.",
+  },
+  {
+    pattern: /\b(?:una amplia gama de|vasta gama de|diversos matices)\b/gi,
+    label: "amplia gama de / matices",
+    weight: 9,
+    severity: "high",
+    reason: "Vocabulario genérico característico de síntesis por IA.",
+  },
+  {
+    pattern: /\b(?:profundizar|explorar a fondo|desentrañar)\b/gi,
+    label: "profundizar / desentrañar",
+    weight: 8,
+    severity: "medium",
+    reason: "Metáfora común adaptada de 'delve into'.",
+  },
+];
+
 const PT_STOPWORDS = new Set([
   "que", "não", "para", "com", "uma", "como", "mais", "isso", "dos", "das",
   "por", "também", "sobre", "entre", "quando", "muito", "pode", "são", "está",
+  "você", "pelo", "pela",
+]);
+
+const PT_UNIQUE = new Set([
+  "não", "são", "também", "isso", "dos", "das", "você", "pelo", "pela", "numa",
+  "muito", "mais",
 ]);
 
 const EN_STOPWORDS = new Set([
@@ -183,18 +255,35 @@ const EN_STOPWORDS = new Set([
   "which", "their", "about", "would", "could", "there", "these", "into",
 ]);
 
+const ES_STOPWORDS = new Set([
+  "el", "la", "los", "las", "y", "de", "en", "para", "con", "una", "como",
+  "más", "esto", "por", "también", "sobre", "entre", "cuando", "muy", "puede",
+  "son", "está", "pero", "sin", "sus", "del", "al", "es", "además",
+]);
+
+const ES_UNIQUE = new Set([
+  "el", "los", "las", "y", "pero", "muy", "también", "más", "además", "del",
+  "esto", "sus", "son", "sin",
+]);
+
 export function detectLanguage(text: string): SupportedLanguage {
   const words = text.toLowerCase().match(/\p{L}+/gu) ?? [];
   let ptHits = 0;
   let enHits = 0;
+  let esHits = 0;
   for (const w of words) {
-    if (PT_STOPWORDS.has(w)) ptHits++;
-    if (EN_STOPWORDS.has(w)) enHits++;
+    if (PT_STOPWORDS.has(w)) ptHits += PT_UNIQUE.has(w) ? 2 : 1;
+    if (EN_STOPWORDS.has(w)) enHits += 1.5;
+    if (ES_STOPWORDS.has(w)) esHits += ES_UNIQUE.has(w) ? 2 : 1;
   }
-  // Portuguese diacritics are also a strong signal
-  const ptDiacritics = (text.match(/[ãõçáéíóúâêôà]/gi) ?? []).length;
-  ptHits += ptDiacritics * 0.5;
-  return ptHits >= enHits ? "pt" : "en";
+  const ptDiacritics = (text.match(/[ãõç]/gi) ?? []).length;
+  ptHits += ptDiacritics * 2.5;
+  const esMarkers = (text.match(/[ñ¿¡]/gi) ?? []).length;
+  esHits += esMarkers * 2.5;
+
+  if (esHits > ptHits && esHits > enHits) return "es";
+  if (enHits > ptHits && enHits >= esHits) return "en";
+  return "pt";
 }
 
 function splitSentences(text: string): string[] {
@@ -286,7 +375,12 @@ export function analyzeText(
   const lexicalDiversityScore = calculateMATTR(words);
 
   // Cliché matching
-  const rules = language === "pt" ? PT_CLICHES : EN_CLICHES;
+  const rules =
+    language === "pt"
+      ? PT_CLICHES
+      : language === "es"
+        ? ES_CLICHES
+        : EN_CLICHES;
   const flaggedPatterns: FlaggedPattern[] = [];
   let clichePoints = 0;
 

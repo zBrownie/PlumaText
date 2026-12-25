@@ -33,6 +33,7 @@ export interface ClientHumanizeParams {
   ollamaUrl?: string;
   sanitizeOptions: SanitizeOptions;
   protectedTerms?: string[];
+  preserveMarkdown?: boolean;
   onChunk?: (chunk: string) => void;
 }
 
@@ -221,7 +222,8 @@ export async function runHumanize(
       params.sanitizeOptions,
       params.tone,
       params.intensity,
-      params.protectedTerms
+      params.protectedTerms,
+      params.preserveMarkdown
     );
   } else {
     const { systemPrompt, userPrompt } = buildHumanizePrompts(
@@ -268,7 +270,8 @@ export async function runHumanize(
         params.sanitizeOptions,
         params.tone,
         params.intensity,
-        params.protectedTerms
+        params.protectedTerms,
+        params.preserveMarkdown
       );
     }
   }
@@ -361,7 +364,9 @@ export async function runTranslate(
   const afterSanitize = sanitizeText(translatedRaw, params.sanitizeOptions);
   const translatedText = afterSanitize.cleanedText;
   const afterAnalysis =
-    params.targetLanguage === "pt" || params.targetLanguage === "en"
+    params.targetLanguage === "pt" ||
+    params.targetLanguage === "en" ||
+    params.targetLanguage === "es"
       ? analyzeText(translatedText, params.targetLanguage)
       : null;
 
