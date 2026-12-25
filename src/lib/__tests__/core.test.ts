@@ -9,7 +9,11 @@ import {
   parseJsonBody,
   validateTextInput,
 } from "../apiGuard";
-import { runHumanize, runTranslate } from "../clientEngine";
+import {
+  runHumanize,
+  runHumanizeAndTranslate,
+  runTranslate,
+} from "../clientEngine";
 import { buildHumanizePrompts, humanizeLocally } from "../humanizer";
 import {
   invokeLLM,
@@ -323,6 +327,164 @@ describe("getVerdictLabel & offline clientEngine", () => {
           }),
         /HTTP 502/
       );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("translates raw input text directly via runTranslate", async () => {
+    const originalFetch = globalThis.fetch;
+    let capturedBody: Record<string, unknown> | null = null;
+    globalThis.fetch = async (_input, init) => {
+      capturedBody = JSON.parse(String(init?.body ?? "{}"));
+      return new Response(
+        JSON.stringify({
+          translatedText: "Hello world",
+          targetLanguage: "en",
+          afterSanitize: {
+            cleanedText: "Hello world",
+            hiddenMarkersFound: 0,
+            typographicMarkersFound: 0,
+            totalMarkersFound: 0,
+            riskLevel: "clean",
+            details: [],
+          },
+          afterAnalysis: null,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    };
+
+    try {
+      const res = await runTranslate({
+        text: "Olá\u200B mundo\u2014teste",
+        targetLanguage: "en",
+        tone: "natural",
+        provider: "openai",
+        apiKey: "sk-test",
+        sanitizeOptions: {},
+      });
+      assert.equal(res.translatedText, "Hello world");
+      assert.equal(capturedBody?.["text"], "Olá\u200B mundo\u2014teste");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("rejects local provider and chains humanize + translate in runHumanizeAndTranslate", async () => {
+    await assert.rejects(
+      () =>
+        runHumanizeAndTranslate({
+          text: "Texto",
+          language: "pt",
+          tone: "natural",
+          intensity: "balanced",
+          provider: "local",
+          targetLanguage: "en",
+          sanitizeOptions: {},
+        }),
+      /provedor de IA/
+    );
+
+    const originalFetch = globalThis.fetch;
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    globalThis.fetch = async (input, init) => {
+      const url = String(input);
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      calls.push({ url, body });
+
+      if (url === "/api/humanize") {
+        return new Response(
+          JSON.stringify({
+            humanizedText: "Texto bem natural.",
+            beforeSanitize: {
+              cleanedText: "Texto",
+              hiddenMarkersFound: 0,
+              typographicMarkersFound: 0,
+              totalMarkersFound: 0,
+              riskLevel: "clean",
+              details: [],
+            },
+            afterSanitize: {
+              cleanedText: "Texto bem natural.",
+              hiddenMarkersFound: 0,
+              typographicMarkersFound: 0,
+              totalMarkersFound: 0,
+              riskLevel: "clean",
+              details: [],
+            },
+            beforeAnalysis: {
+              language: "pt",
+              aiProbability: 60,
+              verdict: "mixed",
+              flaggedPatterns: [],
+              metrics: {
+                wordCount: 3,
+                sentenceCount: 1,
+                avgSentenceLength: 3,
+                sentenceLengthStdDev: 0,
+                typeTokenRatio: 1,
+                clicheHits: 0,
+                aiTransitionDensity: 0,
+              },
+            },
+            afterAnalysis: {
+              language: "pt",
+              aiProbability: 15,
+              verdict: "human",
+              flaggedPatterns: [],
+              metrics: {
+                wordCount: 3,
+                sentenceCount: 1,
+                avgSentenceLength: 3,
+                sentenceLengthStdDev: 0,
+                typeTokenRatio: 1,
+                clicheHits: 0,
+                aiTransitionDensity: 0,
+              },
+            },
+            providerUsed: "openai",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+
+      return new Response(
+        JSON.stringify({
+          translatedText: "Very natural text.",
+          targetLanguage: "en",
+          afterSanitize: {
+            cleanedText: "Very natural text.",
+            hiddenMarkersFound: 0,
+            typographicMarkersFound: 0,
+            totalMarkersFound: 0,
+            riskLevel: "clean",
+            details: [],
+          },
+          afterAnalysis: null,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    };
+
+    try {
+      const result = await runHumanizeAndTranslate({
+        text: "Vale ressaltar que é texto.",
+        language: "pt",
+        tone: "casual",
+        intensity: "balanced",
+        provider: "openai",
+        apiKey: "sk-test",
+        targetLanguage: "en",
+        sanitizeOptions: {},
+      });
+
+      assert.equal(calls.length, 2);
+      assert.equal(calls[0].url, "/api/humanize");
+      assert.equal(calls[1].url, "/api/translate");
+      assert.equal(calls[1].body.text, "Texto bem natural.");
+      assert.equal(result.humanizedText, "Texto bem natural.");
+      assert.equal(result.translatedText, "Very natural text.");
     } finally {
       globalThis.fetch = originalFetch;
     }

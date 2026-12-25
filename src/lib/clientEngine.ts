@@ -254,6 +254,56 @@ export async function runTranslate(
   };
 }
 
+export interface ClientHumanizeAndTranslateParams extends ClientHumanizeParams {
+  targetLanguage: TargetTranslationLanguage;
+}
+
+export interface ClientHumanizeAndTranslateResult {
+  humanizedText: string;
+  translatedText: string;
+  targetLanguage: TargetTranslationLanguage;
+  beforeSanitize: SanitizeResult;
+  afterSanitize: SanitizeResult;
+  beforeAnalysis: DetectionResult;
+  afterAnalysis: DetectionResult | null;
+  providerUsed: LLMProvider;
+  fallbackReason?: string;
+}
+
+export async function runHumanizeAndTranslate(
+  params: ClientHumanizeAndTranslateParams
+): Promise<ClientHumanizeAndTranslateResult> {
+  if (params.provider === "local") {
+    throw new Error(
+      "A tradução requer selecionar um provedor de IA (OpenAI, Claude, Gemini) ou Ollama local nas configurações."
+    );
+  }
+
+  const humanized = await runHumanize(params);
+  const translated = await runTranslate({
+    text: humanized.humanizedText,
+    targetLanguage: params.targetLanguage,
+    tone: params.tone,
+    provider: params.provider,
+    apiKey: params.apiKey,
+    model: params.model,
+    ollamaUrl: params.ollamaUrl,
+    sanitizeOptions: params.sanitizeOptions,
+  });
+
+  return {
+    humanizedText: humanized.humanizedText,
+    translatedText: translated.translatedText,
+    targetLanguage: translated.targetLanguage,
+    beforeSanitize: humanized.beforeSanitize,
+    afterSanitize: translated.afterSanitize,
+    beforeAnalysis: humanized.beforeAnalysis,
+    afterAnalysis: translated.afterAnalysis,
+    providerUsed: humanized.providerUsed,
+    fallbackReason: humanized.fallbackReason,
+  };
+}
+
 export async function runTestConnection(
   params: TestConnectionOptions
 ): Promise<TestConnectionResult> {

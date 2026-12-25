@@ -17,7 +17,11 @@ import {
   HumanizeTone,
   LLMProvider,
 } from "@/lib/humanizer";
-import { runHumanize, runTranslate } from "@/lib/clientEngine";
+import {
+  runHumanize,
+  runHumanizeAndTranslate,
+  runTranslate,
+} from "@/lib/clientEngine";
 import { isTauriRuntime } from "@/lib/runtime";
 import {
   SanitizeOptions,
@@ -267,14 +271,15 @@ export default function HumanTxtApp() {
   }
 
   async function handleTranslate() {
-    if (!outputText.trim() || provider === "local") return;
+    const sourceText = outputText.trim() ? outputText : inputText;
+    if (!sourceText.trim() || provider === "local") return;
     setIsTranslating(true);
     setErrorMsg(null);
     setFallbackNotice(null);
 
     try {
       const data = await runTranslate({
-        text: outputText,
+        text: sourceText,
         targetLanguage: targetLang,
         tone,
         provider,
@@ -292,6 +297,45 @@ export default function HumanTxtApp() {
         err instanceof Error ? err.message : "Erro inesperado ao traduzir"
       );
     } finally {
+      setIsTranslating(false);
+    }
+  }
+
+  async function handleHumanizeAndTranslate() {
+    if (!inputText.trim() || provider === "local") return;
+    setIsProcessing(true);
+    setIsTranslating(true);
+    setErrorMsg(null);
+    setFallbackNotice(null);
+
+    try {
+      const data = await runHumanizeAndTranslate({
+        text: inputText,
+        language,
+        tone,
+        intensity,
+        provider,
+        apiKey: apiKey.trim() || undefined,
+        model: model.trim() || undefined,
+        ollamaUrl: ollamaUrl.trim() || undefined,
+        sanitizeOptions,
+        targetLanguage: targetLang,
+      });
+
+      setOutputText(data.translatedText);
+      setAfterSanitize(data.afterSanitize);
+      setAfterAnalysis(data.afterAnalysis);
+      if (data.fallbackReason) {
+        setFallbackNotice(data.fallbackReason);
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : "Erro inesperado ao humanizar e traduzir"
+      );
+    } finally {
+      setIsProcessing(false);
       setIsTranslating(false);
     }
   }
@@ -633,7 +677,7 @@ export default function HumanTxtApp() {
 
               <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                 {provider !== "local" ? (
-                  <div className="flex items-center gap-1.5 flex-1 sm:flex-none">
+                  <div className="flex flex-wrap items-center gap-1.5 flex-1 sm:flex-none">
                     <select
                       aria-label="Idioma de tradução"
                       value={targetLang}
@@ -642,7 +686,11 @@ export default function HumanTxtApp() {
                           e.target.value as TargetTranslationLanguage
                         )
                       }
-                      disabled={!outputText.trim() || isTranslating}
+                      disabled={
+                        (!outputText.trim() && !inputText.trim()) ||
+                        isTranslating ||
+                        isProcessing
+                      }
                       className="h-9 bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-lg px-2.5 text-xs text-[var(--text-primary)] disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                     >
                       {TRANSLATION_LANGUAGES.map((lang) => (
@@ -655,15 +703,37 @@ export default function HumanTxtApp() {
                       type="button"
                       onClick={handleTranslate}
                       disabled={
-                        !outputText.trim() || isTranslating || isProcessing
+                        (!outputText.trim() && !inputText.trim()) ||
+                        isTranslating ||
+                        isProcessing
+                      }
+                      title={
+                        outputText.trim()
+                          ? "Traduz o resultado atual para o idioma selecionado"
+                          : "Traduz diretamente o texto de entrada para o idioma selecionado"
                       }
                       className="h-9 px-3.5 rounded-lg text-xs font-medium bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:opacity-90 disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98]"
                     >
-                      {isTranslating ? "Traduzindo..." : "Traduzir"}
+                      {isTranslating && !isProcessing
+                        ? "Traduzindo..."
+                        : "Traduzir"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleHumanizeAndTranslate}
+                      disabled={
+                        !inputText.trim() || isTranslating || isProcessing
+                      }
+                      title="Humaniza o texto de entrada e traduz para o idioma selecionado em seguida"
+                      className="h-9 px-3.5 rounded-lg text-xs font-medium bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:opacity-90 disabled:opacity-40 transition-[colors,transform] duration-150 active:scale-[0.98]"
+                    >
+                      {isTranslating && isProcessing
+                        ? "Processando..."
+                        : "Humanizar e traduzir"}
                     </button>
                   </div>
                 ) : (
-                  outputText.trim() && (
+                  (outputText.trim() || inputText.trim()) && (
                     <button
                       type="button"
                       onClick={() => setShowSettings(true)}
